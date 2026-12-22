@@ -68,7 +68,7 @@ DIST_TURN_SRC="${ROOT_DIR}/cmd/gpunet-turn"
 
 build_dist_turn_host() {
     # Native build using the host's default Go toolchain.  Dynamic-glibc on
-    # Linux; works as the sidecar that dist-node spawns.
+    # Linux; works as the sidecar that gpunet-node spawns.
     local out="${BUILD_DIR}/gpunet-turn"
     echo "⟳  Building gpunet-turn (Go, native, dynamic)..."
     if ( cd "${DIST_TURN_SRC}" && go build -o "${out}" . ); then
@@ -223,7 +223,7 @@ fi
 
 # ── gpunet-turn (Go) ───────────────────────────────────────────────────────────
 # Dual-mode binary:
-#   • sidecar  — spawned by dist-node when DIST_WITH_TURN=1 (uses --auth-secret
+#   • sidecar  — spawned by gpunet-node when DIST_WITH_TURN=1 (uses --auth-secret
 #                derived per-rig from the server's welcome frame).
 #   • standalone — provision a relay-only node with `gpunet-turn --server URL
 #                  --token PAIR_TOKEN`; it registers with the dist-server,
@@ -242,7 +242,7 @@ fi
 # ── Done ──────────────────────────────────────────────────────────────────────
 echo ""
 echo "✓  Build complete. Binaries:"
-for bin in dist-coordinator dist-node dist-client dist-vm-coordinator dist-vm-node gpunet-turn; do
+for bin in gpunet-coordinator gpunet-node gpunet-client gpunet-vm-coordinator gpunet-vm-node gpunet-turn; do
     path="${BUILD_DIR}/${bin}"
     [[ -f "$path" ]] && echo "     ${path}"
 done

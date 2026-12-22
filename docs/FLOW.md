@@ -13,7 +13,7 @@ Three kinds of process:
 | Process           | Runs on                                | What it does                                                                   |
 |-------------------|-----------------------------------------|--------------------------------------------------------------------------------|
 | `dist-server`     | Control plane (your apex host)          | Serves dashboard UI, OAuth, pair tokens, pool routing, OpenAI-compat endpoints |
-| `dist-node`       | Each rig (laptop / desktop / GPU box)   | Loads model shards, runs inference, keeps a WebSocket open to the server      |
+| `gpunet-node`       | Each rig (laptop / desktop / GPU box)   | Loads model shards, runs inference, keeps a WebSocket open to the server      |
 | Browser / API client | End user                              | Consumes the dashboard or `/v1/*` via an API key                               |
 
 Data stores: one SQLite file (`distpool.sqlite`) on the control plane. No
@@ -38,11 +38,11 @@ other infra required for a single-region deployment.
         ▼                                         │  - pools         │
 ┌──────────────┐   3. curl install.sh             │  - api_keys      │
 │ Rig laptop   │ ──────────────────────────────▶  │                  │
-│              │   4. download dist-node tarball  │                  │
+│              │   4. download gpunet-node tarball  │                  │
 │              │ ◀──── from GitHub Releases ────  └──────────────────┘
 │              │             │                            ▲
-│              │             │ 5. dist-node --pair …      │
-│   dist-node  │─────────────┴───────────── WebSocket ────┘
+│              │             │ 5. gpunet-node --pair …      │
+│   gpunet-node  │─────────────┴───────────── WebSocket ────┘
 │   running    │   6. presents token, becomes rig #N
 └──────────────┘   7. subsequent runs reconnect via saved agent_key
 ```
@@ -87,11 +87,11 @@ other infra required for a single-region deployment.
      `~/Library/Application Support/llama-distributed` (mac) /
      `%LOCALAPPDATA%\llama-distributed` (win).
   5. Writes a per-user service unit (systemd / launchd / Scheduled Task).
-  6. Exec's `dist-node --pair <url>`.
+  6. Exec's `gpunet-node --pair <url>`.
 
 ### 3.4 First-time pair handshake
 
-- `dist-node` dials the WebSocket URL from the deep link.
+- `gpunet-node` dials the WebSocket URL from the deep link.
 - Sends `{ "type": "pair", "token": "XXX", "hostname": "...", "gpus": […] }`.
 - Server calls `consumePairToken(token)` — single-use, TTL-guarded — gets
   the `user_id`, inserts a row in `rigs` with a fresh random `agent_key`,
@@ -100,7 +100,7 @@ other infra required for a single-region deployment.
 
 ### 3.5 Subsequent reconnects
 
-- `dist-node` dials `/ws/agent`, sends `{ "type": "auth", "agent_key": "…" }`.
+- `gpunet-node` dials `/ws/agent`, sends `{ "type": "auth", "agent_key": "…" }`.
 - Server looks up the rig, marks online, subscribes it to events.
 - Reconnect with backoff when the WS drops.
 
@@ -151,7 +151,7 @@ Rated by how much the user has to *do*, not by eng effort.
 means editing CI, pushing tags, waiting ~15 min.
 
 **Remove it:**
-- **(a)** Serve `dist-node` tarballs directly from the control plane at
+- **(a)** Serve `gpunet-node` tarballs directly from the control plane at
   `/releases/<target>.tar.gz`. Either embed them (`//go:embed`) for small
   builds, or mount a directory and rsync artifacts in. The installer
   already accepts `--repo` / `--version` — point it at
@@ -173,7 +173,7 @@ installed) are both on the landing screen. Users don't know which to click.
 
 **Remove it:** collapse into one **"Add rig"** card with two tabs/labels:
 - *First time on this machine* → shows the one-liner.
-- *Already installed dist-node* → shows the `distpool://` deep link +
+- *Already installed gpunet-node* → shows the `distpool://` deep link +
   QR code.
 
 The backend stays identical; they're both `POST /api/install_command`

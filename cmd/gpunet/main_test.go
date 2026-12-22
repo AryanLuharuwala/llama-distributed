@@ -118,46 +118,6 @@ func TestControlPIDPath(t *testing.T) {
 	}
 }
 
-// TestProcessAliveSelf — sanity that processAlive returns true for
-// our own PID.  Catches signal/exec API regressions on the Unix path.
-// On Windows the function always returns true for any FindProcess
-// success, which is intentional and tested by the same assertion.
-func TestProcessAliveSelf(t *testing.T) {
-	if !processAlive(os.Getpid()) {
-		t.Errorf("processAlive(self) = false")
-	}
-}
-
-// TestProcessAliveBogus — extremely high PID must report false on
-// Unix.  Windows path always reports true (see processAlive doc), so
-// skip there.
-func TestProcessAliveBogus(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows FindProcess always succeeds")
-	}
-	if processAlive(2_000_000_000) {
-		t.Errorf("processAlive(2e9) = true; expected false (pid almost certainly does not exist)")
-	}
-}
-
-// TestReadControlPID_Stale — a pid file containing garbage must NOT
-// produce a (positive, true) reading.  Otherwise `surd stop` would
-// try to signal nonsense.
-func TestReadControlPID_Stale(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("SURD_CREDS", filepath.Join(dir, "credentials.json"))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(controlPIDPath(), []byte("not-a-number\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	pid, ok := readControlPID()
-	if ok || pid != 0 {
-		t.Errorf("garbage pid file returned (pid=%d, ok=%v); want (0, false)", pid, ok)
-	}
-}
-
 // TestDefaultServer_Env — SURD_SERVER takes precedence over saved
 // creds so `surd login --server=…` and CI overrides work without
 // editing the creds file.
@@ -181,22 +141,5 @@ func TestDefaultServer_FromCreds(t *testing.T) {
 	}
 	if got := defaultServer(); got != "https://from-creds.example" {
 		t.Errorf("defaultServer = %q, want fall-through to creds", got)
-	}
-}
-
-// TestCmdLogoutIdempotent — running logout twice must not error on
-// the second call (creds already gone is a normal user state).
-func TestCmdLogoutIdempotent(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("SURD_CREDS", filepath.Join(dir, "credentials.json"))
-	c := &credentials{Server: "https://x", AgentID: "a", AgentKey: "k"}
-	if err := saveCreds(c); err != nil {
-		t.Fatal(err)
-	}
-	if err := cmdLogout(nil); err != nil {
-		t.Fatalf("first logout: %v", err)
-	}
-	if err := cmdLogout(nil); err != nil {
-		t.Fatalf("second logout (already gone) must be no-op: %v", err)
 	}
 }

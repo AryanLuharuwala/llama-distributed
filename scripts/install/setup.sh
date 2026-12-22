@@ -46,8 +46,10 @@ fi
 mkdir -p "$PREFIX"
 asset="gpunet-${tos}-${tarch}"
 echo "[setup] downloading ${asset} from ${DIST_SERVER}"
-if ! curl -fSL "${DIST_SERVER%/}/releases/${asset}" -o "$PREFIX/gpunet.tmp"; then
-  echo "[setup] download failed — does the server publish ${asset}?" >&2
+if ! curl -fSL --connect-timeout 10 --max-time 600 --retry 2 --retry-delay 2 \
+        "${DIST_SERVER%/}/releases/${asset}" -o "$PREFIX/gpunet.tmp"; then
+  echo "[setup] download failed or timed out — does the server publish ${asset}?" >&2
+  echo "[setup] (no release yet? build from source: ./scripts/install/build.sh --accel auto)" >&2
   exit 1
 fi
 chmod +x "$PREFIX/gpunet.tmp"

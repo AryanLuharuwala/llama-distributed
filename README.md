@@ -35,7 +35,7 @@ Binaries land in `./build/`.
   --min-nodes 3
 
 # 2. Start a node agent on each GPU server
-./build/dist-node --server <coordinator-ip>
+./build/gpunet-node --server <coordinator-ip>
 
 # 3. Send a prompt from anywhere
 ./build/dist-client \
@@ -59,7 +59,7 @@ top of the base pipeline.
   --model  /models/llama-3-70b.gguf \
   --min-nodes 3
 
-# Node agents with VM layer (same flag set as dist-node)
+# Node agents with VM layer (same flag set as gpunet-node)
 ./build/dist-vm-node --server <coordinator-ip>
 
 # Client API (C++ — VmContext)
@@ -79,10 +79,10 @@ ctx.checkpoint().wait();   // snapshot entire cluster state
 ./build/dist-coordinator --model model.gguf --min-nodes 2
 
 # Terminal 2
-./build/dist-node --server 127.0.0.1 --data-port 7701
+./build/gpunet-node --server 127.0.0.1 --data-port 7701
 
 # Terminal 3
-./build/dist-node --server 127.0.0.1 --data-port 7704
+./build/gpunet-node --server 127.0.0.1 --data-port 7704
 
 # Terminal 4
 ./build/dist-client --server 127.0.0.1 --prompt "Hello!"
@@ -263,7 +263,7 @@ llama-distributed/
     ├── vm_node.cpp
     ├── vm_context.cpp
     ├── dist_coordinator_main.cpp     → dist-coordinator
-    ├── dist_node_main.cpp            → dist-node
+    ├── gpunet_node_main.cpp            → gpunet-node
     ├── dist_client_main.cpp          → dist-client
     ├── dist_vm_coordinator_main.cpp  → dist-vm-coordinator
     └── dist_vm_node_main.cpp         → dist-vm-node

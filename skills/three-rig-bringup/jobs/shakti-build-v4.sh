@@ -58,9 +58,9 @@ echo "--- configure rc=$cfg_rc ---"
 }
 
 echo "--- build ---"
-cmake --build . -j 8 --target dist-node 2>&1 | tail -60
+cmake --build . -j 8 --target gpunet-node 2>&1 | tail -60
 rc=$?
 echo "--- build rc=$rc ---"
-ls -la dist-node 2>&1 || true
-file dist-node 2>&1 || true
+ls -la gpunet-node 2>&1 || true
+file gpunet-node 2>&1 || true
 exit $rc

@@ -78,7 +78,7 @@ or send it SIGUSR2 to reload.
 RFC 5766 implementation via the pion/turn library, with two
 operating modes:
 
-  - **Sidecar mode** — started by `dist-node` on relay-capable
+  - **Sidecar mode** — started by `gpunet-node` on relay-capable
     rigs.  Takes a per-rig HMAC secret over the CLI and forwards
     TURN traffic on UDP/3478.  Credentials are minted by
     dist-server (`mintRigTURNCreds`) and pushed to the rig in

@@ -443,7 +443,7 @@ view (BigQuery federation over Bigtable) will want.
 
 ## Pluggable inference runtime (P12)
 
-`dist-node` ships with llama.cpp as the default backend.  It is the
+`gpunet-node` ships with llama.cpp as the default backend.  It is the
 right choice for the project's core use case: pipeline-parallel
 inference across heterogeneous rigs, with bf16 / fp16 activations
 flowing over the ACTV wire.  But on rigs where the whole model fits
@@ -478,7 +478,7 @@ hand-rolls HTTP for ComfyUI and we keep the same shape here.
 
 ### Capability advertisement
 
-When `DIST_RUNTIME=vllm` or `DIST_VLLM_URL` is set, dist-node probes
+When `DIST_RUNTIME=vllm` or `DIST_VLLM_URL` is set, gpunet-node probes
 the local vLLM server at startup and emits a `vllm_caps` frame on
 the agent WS:
 
@@ -529,7 +529,7 @@ system prompts.
 ### Routing flow
 
 1. Agent boots with `DIST_RUNTIME=sglang` (or `DIST_SGLANG_URL`
-   set).  `dist-node` probes the local SGLang `/health` endpoint
+   set).  `gpunet-node` probes the local SGLang `/health` endpoint
    and, on success, emits `{"kind":"sglang_caps","ok":true,
    "base_url":"...","prefix_cache":true}` on the agent WS.
 2. The control plane records the cap in `sglang_caps` (parallel to
@@ -576,9 +576,9 @@ are owned by the operator and rebuilt rarely.  TRT-LLM compiles a
 model to a fused engine plan and runs it under NVIDIA's runtime;
 the fastest path to that runtime from outside is **Triton
 Inference Server's `tensorrtllm_backend`**, which exposes a stable
-HTTP/gRPC surface.  dist-node talks to Triton over HTTP+SSE and
+HTTP/gRPC surface.  gpunet-node talks to Triton over HTTP+SSE and
 does **not** link against `nvinfer` / `cudart` / the TRT-LLM C++
-runtime — keeps the dist-node binary CPU-only and the build host
+runtime — keeps the gpunet-node binary CPU-only and the build host
 free of NVIDIA dependencies.
 
 ### Wire
@@ -619,7 +619,7 @@ and signals end-of-stream with `"finished": true` (Triton does
 
 ### Capability advertisement
 
-At pair-time dist-node probes Triton's `/v2/health/ready` and
+At pair-time gpunet-node probes Triton's `/v2/health/ready` and
 emits a `trtllm_caps` frame:
 
 ```json
@@ -636,10 +636,10 @@ Triton-backed rig.
 
 In-process TRT-LLM is faster than HTTP-via-Triton.  It is also
 the path that drags `nvinfer`, `cudart`, and the TRT-LLM static
-libs onto every machine that wants to build dist-node — including
+libs onto every machine that wants to build gpunet-node — including
 the CI host that has no GPU and shouldn't.  HTTP is a clean
 process boundary: the operator builds and runs Triton with all
-the NVIDIA bits, and the dist-node binary stays portable.  When
+the NVIDIA bits, and the gpunet-node binary stays portable.  When
 the latency cost matters more than the build-host story (large
 GPU fleets, dedicated inference pods), a follow-up can ship a
 DIST_USE_TRTLLM CMake flag that pulls the in-process runtime in
@@ -697,7 +697,7 @@ override (also accepted by `nat-portmap --gateway`).
 
 The library is small (~14 KB compiled) and the ACTV path needs
 it the moment a peer is opened.  Building it into `dist_common`
-lets `dist-node`, `nat-portmap`, and future ICE-candidate
+lets `gpunet-node`, `nat-portmap`, and future ICE-candidate
 injection code all share the same implementation.
 
 ## Speculative decoding capability (P16)
@@ -823,7 +823,7 @@ We track the OCP MX-FP8 / NVIDIA E4M3 convention:
 - subnormal min = 2^-9
 
 The encoder is pure C++17 scalar code in `include/fp8.h`; no
-NVIDIA intrinsics are required and the dist-node binary stays
+NVIDIA intrinsics are required and the gpunet-node binary stays
 CPU-portable.
 
 ## Bazel + rules_oci + cosign-signed binaries (P19)
@@ -833,7 +833,7 @@ Bazel via Bzlmod (`MODULE.bazel` + `.bazelrc` at the repo root) and
 produce reproducible multi-arch OCI images via `rules_oci`.  Every
 image is signed with cosign — keyless OIDC in CI, key-based locally.
 
-The C++ binaries (`dist-node`, `dist-coordinator`, `dist-client`,
+The C++ binaries (`gpunet-node`, `dist-coordinator`, `dist-client`,
 `dist-cli`, `nat-portmap`) keep their CMake build for now; the
 llama.cpp vendored tree is too large to port to Bazel in P19's
 scope.  They're shipped as static-link release artifacts signed at

@@ -4,10 +4,10 @@
 //	gpunet login                                  # browser-paired device code
 //	gpunet connect                                # bring the rig online
 //
-// All commands accept --json so the desktop widget can parse them
-// programmatically.  No daemon required for the common case: `gpunet connect`
-// runs gpunet-node in the foreground until Ctrl-C; daemon mode is opt-in via
-// `--daemon` (Phase 3, separate code path).
+// The surface is deliberately tiny: login, connect, doctor, turn. `gpunet
+// connect` runs the gpunet-node agent in the foreground until Ctrl-C (and, on
+// a relay-capable node, brings up a TURN relay automatically); `gpunet turn`
+// runs a standalone relay.
 package main
 
 import (
@@ -33,26 +33,20 @@ const version = "0.1.0"
 
 // usage is the top-level help.  Mirrors `git`/`docker` style: a single
 // dispatch table that points each subcommand at its own flag set.
-const usage = `gpunet — distributed inference rig control
+const usage = `gpunet — contribute your GPU to the pool
 
 USAGE
   gpunet <command> [flags]
 
 COMMANDS
   login      Pair this machine with your account (device-code in browser)
-  connect    Bring the rig online (runs gpunet-node in foreground)
-  status     Show local rig state
-  stop       Tell a running gpunet connect to shut down cleanly
-  pools      List pools you're a member of
-  share      Print an invite link for a pool
-  logout     Discard local credentials
-  daemon     Install/uninstall the auto-start service (systemd/launchd/schtasks)
-  update     Self-update from the dashboard release manifest
-  version    Print version
-  help       This message
+  connect    Bring this node online (contributes GPU; relays by default if capable)
+  doctor     Check this machine is ready (GPU, pairing, deps)
+  turn       Run a standalone TURN relay node
 
-Add --json to most commands for machine-readable output.
-Add --server=URL to override the dashboard endpoint (default: read from creds).
+Relay-capable nodes run a TURN relay automatically on 'connect'
+(set DIST_WITH_TURN=0 to opt out). Add --server=URL to override the
+dashboard endpoint (default: read from creds).
 `
 
 // credsFile is where we persist the device-code result.  Mode 0600 so other
@@ -139,20 +133,10 @@ func main() {
 		err = cmdLogin(args)
 	case "connect":
 		err = cmdConnect(args)
-	case "status":
-		err = cmdStatus(args)
-	case "stop":
-		err = cmdStop(args)
-	case "pools":
-		err = cmdPools(args)
-	case "share":
-		err = cmdShare(args)
-	case "logout":
-		err = cmdLogout(args)
-	case "update":
-		err = cmdUpdate(args)
-	case "daemon":
-		err = cmdDaemon(args)
+	case "doctor":
+		err = cmdDoctor(args)
+	case "turn":
+		err = cmdTurn(args)
 	case "version", "-v", "--version":
 		fmt.Println("gpunet", version)
 	case "help", "-h", "--help":
@@ -405,6 +389,62 @@ func cmdConnect(args []string) error {
 	return nil
 }
 
+// ── turn ────────────────────────────────────────────────────────────────────
+// Run a standalone TURN relay node. This is a thin launcher over the
+// `gpunet-turn` binary: flags pass straight through, and --server defaults to
+// the saved login, so a dedicated relay box comes up with just
+//
+//     gpunet turn --token <pair-token>
+//
+// Note: a normal `gpunet connect` on a relay-capable node already runs TURN
+// automatically — this command is only for relay-only machines.
+func cmdTurn(args []string) error {
+	binary := "gpunet-turn"
+	// Peel an optional --gpunet-turn=PATH override; forward everything else to
+	// the relay binary verbatim (--listen/--realm/--token/--external-ip/…).
+	var fwd []string
+	hasServer := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--gpunet-turn" && i+1 < len(args):
+			binary = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--gpunet-turn="):
+			binary = strings.TrimPrefix(a, "--gpunet-turn=")
+		default:
+			if a == "--server" || strings.HasPrefix(a, "--server=") {
+				hasServer = true
+			}
+			fwd = append(fwd, a)
+		}
+	}
+	// Default the server to the saved login when the operator didn't pass one.
+	if !hasServer {
+		if c, err := loadCreds(); err == nil && c.Server != "" {
+			fwd = append([]string{"--server", c.Server}, fwd...)
+		}
+	}
+
+	ctx, cancel := signal.NotifyContext(context.Background(),
+		syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, fwd...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Stdin = os.Stdin
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if errors.Is(err, exec.ErrNotFound) {
+			return fmt.Errorf("gpunet-turn binary not found on PATH (set --gpunet-turn=…)")
+		}
+		return fmt.Errorf("gpunet-turn exited: %w", err)
+	}
+	return nil
+}
+
 type bootstrap struct {
 	PoolSlug   string `json:"pool_slug"`
 	WSEndpoint string `json:"ws_endpoint"`
@@ -474,108 +514,6 @@ func redeemInvite(c *credentials, token string) error {
 	return nil
 }
 
-// ── status / stop / pools / share / logout / update ────────────────────────
-
-func cmdStatus(args []string) error {
-	fs := flag.NewFlagSet("status", flag.ExitOnError)
-	jsonOut := fs.Bool("json", false, "machine-readable output")
-	remote := fs.Bool("remote", false, "fetch live state from /api/widget/state")
-	fs.Parse(args)
-	creds, err := loadCreds()
-	if err != nil {
-		if *jsonOut {
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"logged_in": false})
-			return nil
-		}
-		fmt.Println("not logged in — run `gpunet login`")
-		return nil
-	}
-
-	// Local state: is gpunet connect running?
-	running := false
-	if pid, ok := readControlPID(); ok && processAlive(pid) {
-		running = true
-	}
-
-	if *remote {
-		req, _ := http.NewRequest("GET",
-			strings.TrimRight(creds.Server, "/")+"/api/widget/state", nil)
-		req.Header.Set("X-Agent-Key", creds.AgentKey)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		raw, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != 200 {
-			return fmt.Errorf("%d %s", resp.StatusCode, raw)
-		}
-		if *jsonOut {
-			os.Stdout.Write(raw)
-			return nil
-		}
-		var d struct {
-			Online    int     `json:"online"`
-			Total     int     `json:"total"`
-			TokensPS  float64 `json:"tokens_sec"`
-			Inflight  int     `json:"inflight"`
-			Tokens24h int64   `json:"tokens_24h"`
-		}
-		if err := json.Unmarshal(raw, &d); err != nil {
-			return err
-		}
-		fmt.Println("server     :", creds.Server)
-		fmt.Println("agent_id   :", creds.AgentID)
-		fmt.Println("local conn :", running)
-		fmt.Println("rigs       :", d.Online, "/", d.Total, "online")
-		fmt.Println("throughput :", d.TokensPS, "tok/s,", d.Inflight, "inflight")
-		fmt.Println("24h tokens :", d.Tokens24h)
-		return nil
-	}
-
-	if *jsonOut {
-		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
-			"logged_in": true,
-			"server":    creds.Server,
-			"agent_id":  creds.AgentID,
-			"running":   running,
-		})
-		return nil
-	}
-	fmt.Println("server  :", creds.Server)
-	fmt.Println("agent_id:", creds.AgentID)
-	fmt.Println("running :", running)
-	return nil
-}
-
-// readControlPID returns the PID of a running `gpunet connect`, if any.
-func readControlPID() (int, bool) {
-	raw, err := os.ReadFile(controlPIDPath())
-	if err != nil {
-		return 0, false
-	}
-	pid := 0
-	if _, err := fmt.Sscanf(strings.TrimSpace(string(raw)), "%d", &pid); err != nil || pid <= 0 {
-		return 0, false
-	}
-	return pid, true
-}
-
-// processAlive returns true if signal 0 to pid succeeds (POSIX) — i.e.
-// the kernel knows about the process and we're allowed to signal it.
-// On Windows we fall back to FindProcess (which always succeeds), so
-// callers should also clean up stale pid files on connect-shutdown.
-func processAlive(pid int) bool {
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	if runtime.GOOS == "windows" {
-		return true
-	}
-	return proc.Signal(syscall.Signal(0)) == nil
-}
-
 // controlPIDPath is where `gpunet connect` parks its PID for `gpunet stop`
 // (and the desktop widget) to read.  Sibling of credentials.json on each
 // platform.  Empty string means we can't write one (no HOME), in which
@@ -586,436 +524,6 @@ func controlPIDPath() string {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(p), "connect.pid")
-}
-
-func cmdStop(args []string) error {
-	fs := flag.NewFlagSet("stop", flag.ExitOnError)
-	jsonOut := fs.Bool("json", false, "machine-readable output")
-	fs.Parse(args)
-
-	pidPath := controlPIDPath()
-	report := func(state string, extra map[string]any) {
-		if !*jsonOut {
-			return
-		}
-		o := map[string]any{"state": state}
-		for k, v := range extra {
-			o[k] = v
-		}
-		_ = json.NewEncoder(os.Stdout).Encode(o)
-	}
-
-	raw, err := os.ReadFile(pidPath)
-	if err != nil {
-		report("not_running", nil)
-		if !*jsonOut {
-			fmt.Println("no running gpunet connect found.")
-		}
-		return nil
-	}
-	pid := 0
-	_, _ = fmt.Sscanf(strings.TrimSpace(string(raw)), "%d", &pid)
-	if pid <= 0 {
-		_ = os.Remove(pidPath)
-		report("stale_pid_file", nil)
-		return nil
-	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		report("not_running", nil)
-		return nil
-	}
-	// SIGTERM gives gpunet-node time to unregister cleanly.  On Windows
-	// os.FindProcess+Signal isn't supported for graceful termination, so
-	// we fall back to Kill (which surfaces as an abrupt disconnect — the
-	// server's reaper handles it).
-	if runtime.GOOS == "windows" {
-		err = proc.Kill()
-	} else {
-		err = proc.Signal(syscall.SIGTERM)
-	}
-	if err != nil {
-		report("error", map[string]any{"error": err.Error()})
-		if !*jsonOut {
-			fmt.Fprintln(os.Stderr, "gpunet: signal pid", pid, ":", err)
-		}
-		return err
-	}
-	report("stopped", map[string]any{"pid": pid})
-	if !*jsonOut {
-		fmt.Println("  ✓ sent SIGTERM to gpunet connect (pid", pid, ")")
-	}
-	return nil
-}
-
-func cmdPools(args []string) error {
-	fs := flag.NewFlagSet("pools", flag.ExitOnError)
-	jsonOut := fs.Bool("json", false, "machine-readable output")
-	fs.Parse(args)
-	creds, err := loadCreds()
-	if err != nil {
-		return errors.New("not logged in — run `gpunet login`")
-	}
-	req, _ := http.NewRequest("GET",
-		strings.TrimRight(creds.Server, "/")+"/api/agent/pools", nil)
-	req.Header.Set("X-Agent-Key", creds.AgentKey)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("%d %s", resp.StatusCode, raw)
-	}
-	if *jsonOut {
-		os.Stdout.Write(raw)
-		return nil
-	}
-	var d struct {
-		Pools []struct {
-			ID      int64  `json:"id"`
-			Name    string `json:"name"`
-			Slug    string `json:"slug"`
-			BaseURL string `json:"base_url"`
-		} `json:"pools"`
-	}
-	if err := json.Unmarshal(raw, &d); err != nil {
-		return err
-	}
-	if len(d.Pools) == 0 {
-		fmt.Println("(no pools — visit", creds.Server, "to create one)")
-		return nil
-	}
-	for _, p := range d.Pools {
-		fmt.Printf("  %-24s  %s\n", p.Name+" ("+p.Slug+")", p.BaseURL)
-	}
-	return nil
-}
-
-// share prints a pool-invite link.  Useful for sysadmins sharing access
-// quickly via Slack/SMS without making the recipient log into the web UI.
-func cmdShare(args []string) error {
-	fs := flag.NewFlagSet("share", flag.ExitOnError)
-	pool := fs.String("pool", "", "pool id or slug")
-	jsonOut := fs.Bool("json", false, "machine-readable output")
-	fs.Parse(args)
-	if *pool == "" {
-		return errors.New("--pool is required")
-	}
-	creds, err := loadCreds()
-	if err != nil {
-		return errors.New("not logged in — run `gpunet login`")
-	}
-	// We don't currently have an agent-key authenticated invite endpoint
-	// (only the session-cookie one), so we point the user at the dashboard.
-	url := strings.TrimRight(creds.Server, "/") + "/pools/" + *pool + "?share=1"
-	if *jsonOut {
-		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"url": url})
-		return nil
-	}
-	fmt.Println("share:", url)
-	fmt.Println("(open in browser and copy the invite link printed there)")
-	return nil
-}
-
-func cmdLogout(args []string) error {
-	if err := os.Remove(credsPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	fmt.Println("logged out — credentials removed.")
-	return nil
-}
-
-func cmdUpdate(args []string) error {
-	creds, _ := loadCreds()
-	server := defaultServer()
-	if creds != nil {
-		server = creds.Server
-	}
-	if server == "" {
-		return errors.New("no server configured — set SURD_SERVER")
-	}
-	resp, err := http.Get(strings.TrimRight(server, "/") + "/api/install_targets")
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("update check: %d %s", resp.StatusCode, raw)
-	}
-	fmt.Println("available targets:")
-	fmt.Println(string(raw))
-	fmt.Println()
-	fmt.Println("(auto-update will land in a later release;")
-	fmt.Println(" for now re-run the install snippet from", server, ")")
-	return nil
-}
-
-// ── daemon ───────────────────────────────────────────────────────────────
-// `gpunet daemon install|uninstall|status` registers `gpunet connect` as a
-// user-level service that auto-starts at login.  Per-platform backend:
-//
-//   linux   — systemd user unit at ~/.config/systemd/user/gpunet.service
-//   darwin  — launchd LaunchAgent at ~/Library/LaunchAgents/com.gpunet.connect.plist
-//   windows — scheduled task gpunet-connect via schtasks
-//
-// We deliberately avoid system-level installation (root/Administrator).
-// A user can always promote with their own tooling if they need it.
-
-const (
-	daemonServiceID  = "com.gpunet.connect"
-	daemonLabelShort = "gpunet-connect"
-)
-
-func cmdDaemon(args []string) error {
-	if len(args) == 0 {
-		fmt.Print(daemonUsage)
-		return nil
-	}
-	sub, rest := args[0], args[1:]
-	switch sub {
-	case "install":
-		return daemonInstall(rest)
-	case "uninstall", "remove":
-		return daemonUninstall(rest)
-	case "status":
-		return daemonStatus(rest)
-	case "help", "-h", "--help":
-		fmt.Print(daemonUsage)
-		return nil
-	default:
-		fmt.Fprintln(os.Stderr, "gpunet daemon: unknown subcommand", sub)
-		fmt.Fprint(os.Stderr, daemonUsage)
-		os.Exit(2)
-	}
-	return nil
-}
-
-const daemonUsage = `gpunet daemon — auto-start gpunet connect at login
-
-USAGE
-  gpunet daemon install    register and start the service
-  gpunet daemon uninstall  stop and unregister
-  gpunet daemon status     show whether the service is running
-`
-
-// gpunetBinaryPath resolves to the absolute path of the running binary so
-// the service definition survives PATH changes.
-func gpunetBinaryPath() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	abs, err := filepath.Abs(exe)
-	if err != nil {
-		return exe, nil
-	}
-	return abs, nil
-}
-
-func daemonInstall(_ []string) error {
-	exe, err := gpunetBinaryPath()
-	if err != nil {
-		return err
-	}
-	if _, err := loadCreds(); err != nil {
-		return errors.New("no credentials — run `gpunet login` first")
-	}
-	switch runtime.GOOS {
-	case "linux":
-		return systemdInstall(exe)
-	case "darwin":
-		return launchdInstall(exe)
-	case "windows":
-		return windowsTaskInstall(exe)
-	default:
-		return fmt.Errorf("daemon install: unsupported OS %s", runtime.GOOS)
-	}
-}
-
-func daemonUninstall(_ []string) error {
-	switch runtime.GOOS {
-	case "linux":
-		return systemdUninstall()
-	case "darwin":
-		return launchdUninstall()
-	case "windows":
-		return windowsTaskUninstall()
-	default:
-		return fmt.Errorf("daemon uninstall: unsupported OS %s", runtime.GOOS)
-	}
-}
-
-func daemonStatus(_ []string) error {
-	switch runtime.GOOS {
-	case "linux":
-		return runStream("systemctl", "--user", "status", daemonLabelShort+".service")
-	case "darwin":
-		return runStream("launchctl", "print", "gui/"+fmt.Sprint(os.Getuid())+"/"+daemonServiceID)
-	case "windows":
-		return runStream("schtasks", "/Query", "/TN", daemonLabelShort, "/V", "/FO", "LIST")
-	default:
-		return fmt.Errorf("daemon status: unsupported OS %s", runtime.GOOS)
-	}
-}
-
-func runStream(name string, args ...string) error {
-	cmd := exec.Command(name, args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
-}
-
-// ── linux / systemd ──
-
-func systemdUnitPath() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "systemd", "user", daemonLabelShort+".service")
-}
-
-func systemdInstall(exe string) error {
-	unit := fmt.Sprintf(`[Unit]
-Description=gpunet — distributed inference rig
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-ExecStart=%s connect
-Restart=on-failure
-RestartSec=5
-# Don't drown the journal on flapping bootstrap failures.
-StartLimitIntervalSec=120
-StartLimitBurst=10
-
-[Install]
-WantedBy=default.target
-`, exe)
-
-	p := systemdUnitPath()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(p, []byte(unit), 0o644); err != nil {
-		return err
-	}
-	fmt.Println("  ▸ wrote", p)
-	if err := runStream("systemctl", "--user", "daemon-reload"); err != nil {
-		return err
-	}
-	if err := runStream("systemctl", "--user", "enable", "--now", daemonLabelShort+".service"); err != nil {
-		return err
-	}
-	fmt.Println("  ✓ gpunet is now running as a user systemd service")
-	fmt.Println("    logs:  journalctl --user -u", daemonLabelShort+".service", "-f")
-	return nil
-}
-
-func systemdUninstall() error {
-	_ = runStream("systemctl", "--user", "disable", "--now", daemonLabelShort+".service")
-	if err := os.Remove(systemdUnitPath()); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	_ = runStream("systemctl", "--user", "daemon-reload")
-	fmt.Println("  ✓ systemd unit removed")
-	return nil
-}
-
-// ── darwin / launchd ──
-
-func launchdPlistPath() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Library", "LaunchAgents", daemonServiceID+".plist")
-}
-
-func launchdInstall(exe string) error {
-	home, _ := os.UserHomeDir()
-	logDir := filepath.Join(home, "Library", "Logs", "gpunet")
-	_ = os.MkdirAll(logDir, 0o755)
-	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>%s</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>%s</string>
-    <string>connect</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key>
-  <dict><key>SuccessfulExit</key><false/></dict>
-  <key>StandardOutPath</key><string>%s/gpunet.out.log</string>
-  <key>StandardErrorPath</key><string>%s/gpunet.err.log</string>
-</dict>
-</plist>
-`, daemonServiceID, exe, logDir, logDir)
-
-	p := launchdPlistPath()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(p, []byte(plist), 0o644); err != nil {
-		return err
-	}
-	fmt.Println("  ▸ wrote", p)
-	uid := fmt.Sprint(os.Getuid())
-	// `bootstrap` is the modern equivalent of `load -w`; on older macOS we
-	// fall back if it isn't recognised.
-	if err := runStream("launchctl", "bootstrap", "gui/"+uid, p); err != nil {
-		if err2 := runStream("launchctl", "load", "-w", p); err2 != nil {
-			return fmt.Errorf("launchctl bootstrap/load failed: %v", err)
-		}
-	}
-	_ = runStream("launchctl", "enable", "gui/"+uid+"/"+daemonServiceID)
-	fmt.Println("  ✓ gpunet LaunchAgent installed and started")
-	fmt.Println("    logs:", logDir)
-	return nil
-}
-
-func launchdUninstall() error {
-	p := launchdPlistPath()
-	uid := fmt.Sprint(os.Getuid())
-	_ = runStream("launchctl", "bootout", "gui/"+uid+"/"+daemonServiceID)
-	_ = runStream("launchctl", "unload", p)
-	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	fmt.Println("  ✓ LaunchAgent removed")
-	return nil
-}
-
-// ── windows / schtasks ──
-
-func windowsTaskInstall(exe string) error {
-	// Run at login of the current user, restart on failure.  We use ONLOGON
-	// rather than a Windows Service to keep it user-scope (no Admin needed).
-	args := []string{
-		"/Create", "/F",
-		"/SC", "ONLOGON",
-		"/TN", daemonLabelShort,
-		"/TR", fmt.Sprintf(`"%s" connect`, exe),
-		"/RL", "LIMITED",
-	}
-	if err := runStream("schtasks", args...); err != nil {
-		return err
-	}
-	if err := runStream("schtasks", "/Run", "/TN", daemonLabelShort); err != nil {
-		// Not fatal — task is installed, just couldn't start now.
-		fmt.Fprintln(os.Stderr, "gpunet: warning — schtasks /Run failed:", err)
-	}
-	fmt.Println("  ✓ scheduled task", daemonLabelShort, "installed")
-	return nil
-}
-
-func windowsTaskUninstall() error {
-	if err := runStream("schtasks", "/Delete", "/F", "/TN", daemonLabelShort); err != nil {
-		return err
-	}
-	fmt.Println("  ✓ scheduled task removed")
-	return nil
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────

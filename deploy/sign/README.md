@@ -120,12 +120,12 @@ deploys should adopt the Bazel path.
    repo, tag a release, and watch the Rekor entry land at
    <https://search.sigstore.dev/?email=>... (search by workflow path).
 4. Wire `cosign-verify.sh` into the rig boot — the canonical place is
-   a systemd `ExecStartPre=` on the `dist-node.service` unit, so a
+   a systemd `ExecStartPre=` on the `gpunet-node.service` unit, so a
    verification failure prevents the container from starting.
 
 ## What's left for P19+
 
-- **C++ binaries** (`dist-node`, `dist-coordinator`, `dist-client`,
+- **C++ binaries** (`gpunet-node`, `dist-coordinator`, `dist-client`,
   `dist-cli`, `nat-portmap`) still build with CMake.  A full
   rules_cc + llama.cpp port to Bazel is multi-week work; the C++
   binaries today are shipped as static-link artifacts in GitHub

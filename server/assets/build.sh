@@ -4,7 +4,7 @@
 # Used when no prebuilt tarball matches the host (unusual accelerator, CPU
 # arch, or a pinned server commit that's newer than the latest release).
 # Detects the toolchain, prompts to install missing deps via the distro
-# package manager, clones the repo at a pinned SHA, builds `dist-node`,
+# package manager, clones the repo at a pinned SHA, builds `gpunet-node`,
 # and hands off to the per-OS installer to register the service and pair.
 #
 # Usage:
@@ -298,8 +298,8 @@ jobs="$nproc_hw"
 [ "$jobs" -gt "$max_by_mem" ] && jobs="$max_by_mem"
 [ "$ACCEL" = "cuda" ] && [ "$jobs" -gt 2 ] && jobs=2
 
-echo "[build] compiling (target dist-node, -j$jobs)"
-cmake --build "$BUILD_DIR" --target dist-node --parallel "$jobs"
+echo "[build] compiling (target gpunet-node, -j$jobs)"
+cmake --build "$BUILD_DIR" --target gpunet-node --parallel "$jobs"
 
 # ─── Stage pkg dir matching the release tarball layout ─────────────────────
 
@@ -308,7 +308,7 @@ trap 'rm -rf "$STAGE"' EXIT
 PKG_DIR="$STAGE/llama-distributed-src-$ACCEL"
 mkdir -p "$PKG_DIR/bin" "$PKG_DIR/scripts/install"
 
-for b in dist-node dist-coordinator dist-client dist-join; do
+for b in gpunet-node gpunet-coordinator gpunet-client gpunet-join; do
   if [ -x "$BUILD_DIR/$b" ]; then
     install -m 0755 "$BUILD_DIR/$b" "$PKG_DIR/bin/$b"
   fi

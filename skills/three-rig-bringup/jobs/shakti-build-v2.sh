@@ -34,8 +34,8 @@ cmake .. \
   -DGGML_AVX512_BF16=OFF \
   2>&1 | tail -30
 echo "--- build ---"
-cmake --build . -j 8 --target dist-node 2>&1 | tail -50
+cmake --build . -j 8 --target gpunet-node 2>&1 | tail -50
 rc=$?
 echo "--- build rc=$rc ---"
-ls -la dist-node 2>&1 || true
+ls -la gpunet-node 2>&1 || true
 exit $rc

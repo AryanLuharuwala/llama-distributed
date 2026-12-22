@@ -1,6 +1,6 @@
 ---
 name: three-rig-bringup
-description: End-to-end recipe for bringing up a 3-rig dist-pool spanning the local laptop (NVIDIA), rtxserver (RTX 4090, SSH-accessible), and ParamShakti (IIT KGP HPC, SLURM CPU/GPU partitions). Covers tunnels, pairing, the four landmines (pair-token vs invite-token, conda-gcc cache, dpp_runtime PYTHONPATH, second-local-rig agent_id), and the exact env vars dist-node needs.
+description: End-to-end recipe for bringing up a 3-rig dist-pool spanning the local laptop (NVIDIA), rtxserver (RTX 4090, SSH-accessible), and ParamShakti (IIT KGP HPC, SLURM CPU/GPU partitions). Covers tunnels, pairing, the four landmines (pair-token vs invite-token, conda-gcc cache, dpp_runtime PYTHONPATH, second-local-rig agent_id), and the exact env vars gpunet-node needs.
 ---
 
 # Three-rig bring-up — laptop + rtxserver + ParamShakti
@@ -15,13 +15,13 @@ cost us hours, so the next bring-up takes minutes.
    path validates against `pair_tokens`. Symptom of mixing them up:
    `[pair] server reply: {"kind":"error","message":"bad pair token"}`.
 
-2. **`dist-node` needs `DIST_DPP_PYTHONPATH` and `DIST_PYTHON` in its env**,
+2. **`gpunet-node` needs `DIST_DPP_PYTHONPATH` and `DIST_PYTHON` in its env**,
    otherwise the dpp_caps probe runs `python3 -c "import dpp_runtime.wire"`
    with relative path `../python` and exits 1. The right pair: a venv that
    already has `torch + diffusers`, plus `PYTHONPATH=<repo>/python`. Symptom:
    `[pair] dpp_caps ok=0 err=dpp_runtime not importable (exit=1)`.
 
-3. **A second dist-node on the same host needs `XDG_STATE_HOME` pointed at a
+3. **A second gpunet-node on the same host needs `XDG_STATE_HOME` pointed at a
    different dir AND `--id <unique>`** — otherwise it overwrites the first
    rig's saved agent_key and the server treats both connections as the same
    rig. Use `CUDA_VISIBLE_DEVICES=""` if you want it to act as a CPU-only
@@ -47,7 +47,7 @@ cost us hours, so the next bring-up takes minutes.
 | rtxserver      | SSH `rtxserver`      | RTX 4090 (24 GB)| UNet stage 0 (heavy)               |
 | ParamShakti    | SLURM `cpu`/`gpu`    | A100 / CPU      | UNet stage 1 OR VAE                |
 
-When ParamShakti is offline, a second local dist-node (`shakti-fallback`)
+When ParamShakti is offline, a second local gpunet-node (`shakti-fallback`)
 substitutes — it exercises the planner/routing but everything runs on the
 laptop's CPU under `CUDA_VISIBLE_DEVICES=""`.
 
@@ -94,7 +94,7 @@ curl -sf -b /tmp/dist-int/cookies.txt \
 
 The token is **single-use** — each rig needs a fresh mint.
 
-### C. Pair the laptop dist-node
+### C. Pair the laptop gpunet-node
 
 ```bash
 PAIR=<token>
@@ -103,10 +103,10 @@ cat > /tmp/run-dist-laptop.sh <<EOF
 export DIST_DPP_PYTHONPATH=/home/boom/Desktop/Startup/DistibutedInference/llama-distributed/python
 export DIST_PYTHON=/home/boom/.venv/bin/python3   # venv with torch+diffusers
 cd /home/boom/Desktop/Startup/DistibutedInference/llama-distributed
-exec ./build/dist-node --pair 'distpool://pair?token=$PAIR&server=ws://127.0.0.1:8080/ws/agent'
+exec ./build/gpunet-node --pair 'distpool://pair?token=$PAIR&server=ws://127.0.0.1:8080/ws/agent'
 EOF
 chmod +x /tmp/run-dist-laptop.sh
-nohup /tmp/run-dist-laptop.sh >/tmp/dist-node-laptop.log 2>&1 &
+nohup /tmp/run-dist-laptop.sh >/tmp/gpunet-node-laptop.log 2>&1 &
 disown
 # Expect: dpp_caps ok=1 err=
 ```
@@ -120,10 +120,10 @@ ssh -fN -o ExitOnForwardFailure=yes -R 18505:127.0.0.1:8080 rtxserver
 # Persists until laptop disconnects
 ```
 
-Stop any old dist-server / dist-node on rtxserver:
+Stop any old dist-server / gpunet-node on rtxserver:
 
 ```bash
-ssh rtxserver "pkill -f dist-serv; pkill -f dist-node; sleep 2"
+ssh rtxserver "pkill -f dist-serv; pkill -f gpunet-node; sleep 2"
 ```
 
 Pair it. The `omni` conda env on rtxserver has torch 2.6 + diffusers 0.38:
@@ -135,10 +135,10 @@ ssh rtxserver "cat > /tmp/run-dist.sh <<EOF
 export DIST_DPP_PYTHONPATH=/home/nishkal/llama-distributed/python
 export DIST_PYTHON=/home/nishkal/anaconda3/envs/omni/bin/python
 cd /home/nishkal/llama-distributed
-exec ./build/dist-node --pair 'distpool://pair?token=$PAIR&server=ws://127.0.0.1:18505/ws/agent'
+exec ./build/gpunet-node --pair 'distpool://pair?token=$PAIR&server=ws://127.0.0.1:18505/ws/agent'
 EOF
 chmod +x /tmp/run-dist.sh
-nohup /tmp/run-dist.sh >/tmp/dist-node-rtx.log 2>&1 &
+nohup /tmp/run-dist.sh >/tmp/gpunet-node-rtx.log 2>&1 &
 disown"
 ```
 
@@ -166,7 +166,7 @@ Submit `jobs/shakti-build-v2.sh` (in this skill dir as a sibling). It does:
   `-DDIST_USE_CUDA=OFF -DGGML_CUDA=OFF -DLLAMA_CUDA=OFF \`
   `-DGGML_NATIVE=OFF -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF \`
   `-DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF`
-- `cmake --build . -j 8 --target dist-node`
+- `cmake --build . -j 8 --target gpunet-node`
 
 ```bash
 shakti -- mkdir -p /scratch/testuser1/logs /scratch/testuser1/jobs
@@ -192,7 +192,7 @@ In the run sbatch script, the compute node opens a second hop:
 ```bash
 # Inside the sbatch script on the compute node:
 ssh -fN -L 18000:127.0.0.1:18000 paramvidya   # paramvidya = login node host
-DIST_API_URL=http://127.0.0.1:18000 ./build/dist-node \
+DIST_API_URL=http://127.0.0.1:18000 ./build/gpunet-node \
     --pair "distpool://pair?token=$DIST_PAIR_TOKEN&server=ws://127.0.0.1:18000/ws/agent"
 ```
 
@@ -203,19 +203,19 @@ without going to disk.
 
 ```bash
 PAIR=<fresh token>
-mkdir -p /tmp/dist-node-2
+mkdir -p /tmp/gpunet-node-2
 cat > /tmp/run-dist-laptop2.sh <<EOF
 #!/bin/bash
 export DIST_DPP_PYTHONPATH=/home/boom/Desktop/Startup/DistibutedInference/llama-distributed/python
 export DIST_PYTHON=/home/boom/.venv/bin/python3
-export XDG_STATE_HOME=/tmp/dist-node-2/state    # <-- separate state dir
+export XDG_STATE_HOME=/tmp/gpunet-node-2/state    # <-- separate state dir
 export CUDA_VISIBLE_DEVICES=""                  # <-- act like a CPU rig
 cd /home/boom/Desktop/Startup/DistibutedInference/llama-distributed
-exec ./build/dist-node --id 'shakti-fallback:laptop2' \
+exec ./build/gpunet-node --id 'shakti-fallback:laptop2' \
      --pair 'distpool://pair?token=$PAIR&server=ws://127.0.0.1:8080/ws/agent'
 EOF
 chmod +x /tmp/run-dist-laptop2.sh
-nohup /tmp/run-dist-laptop2.sh >/tmp/dist-node-laptop2.log 2>&1 &
+nohup /tmp/run-dist-laptop2.sh >/tmp/gpunet-node-laptop2.log 2>&1 &
 disown
 ```
 
@@ -259,10 +259,10 @@ the studio panel; the pipeline node-graph shows stage timing).
 
 - **`bad pair token`**: you used `/api/pools/{id}/invite` instead of
   `/api/install_command` — see point #1 above.
-- **`dpp_caps ok=0`**: dist-node was launched without `DIST_DPP_PYTHONPATH`
+- **`dpp_caps ok=0`**: gpunet-node was launched without `DIST_DPP_PYTHONPATH`
   or `DIST_PYTHON`. The probe `python3 -c "import dpp_runtime.wire"` is the
   test; run it manually with the same env to debug.
-- **Both rigs report the same agent_id**: second dist-node is loading the
+- **Both rigs report the same agent_id**: second gpunet-node is loading the
   first rig's `agent_key` from `~/.local/state/llama-distributed`. Set
   `XDG_STATE_HOME=/tmp/somethingelse/state` for the second instance.
 - **Cluster build dies with `_mm256_set_m128i was not declared`**: the
@@ -271,16 +271,16 @@ the studio panel; the pipeline node-graph shows stage timing).
 - **Cluster compute node can't reach laptop**: the laptop must open the
   reverse tunnel `ssh -R 18000:127.0.0.1:8080 paramshakti`; the compute
   node then opens `ssh -L 18000:127.0.0.1:18000 paramvidya` to relay.
-- **rtxserver dist-node connects but immediately drops**: usually means a
+- **rtxserver gpunet-node connects but immediately drops**: usually means a
   stale dist-server is still running on rtxserver listening on the port
-  the rtxserver dist-node was paired to. Kill it: `ssh rtxserver "pkill
+  the rtxserver gpunet-node was paired to. Kill it: `ssh rtxserver "pkill
   -f dist-serv"`.
 
 ## Files in this skill
 
 - `SKILL.md` — this file
 - `jobs/shakti-build-v2.sh` — the working sbatch for paramshakti build
-- `jobs/shakti-run.sh` — sbatch to pair + run dist-node on a compute node
+- `jobs/shakti-run.sh` — sbatch to pair + run gpunet-node on a compute node
   (template, fill in `DIST_PAIR_TOKEN` via `sbatch --export`)
 - `scripts/run-dist-laptop.sh` — laptop primary launcher
 - `scripts/run-dist-laptop2.sh` — second-local fallback launcher

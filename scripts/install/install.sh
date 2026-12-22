@@ -98,7 +98,28 @@ fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 echo "[install] fetching $url"
-curl -fSL "$url" -o "$tmp/$asset"
+# Bounded fetch: fail fast with an actionable message instead of hanging
+# forever when the release doesn't exist yet (the common first-run case on a
+# fresh control plane that hasn't published binaries).
+#   --connect-timeout: give up on a dead host quickly
+#   --max-time:        overall ceiling for the whole download
+#   --retry:           ride out transient blips
+if ! curl -fSL --connect-timeout 10 --max-time 600 --retry 2 --retry-delay 2 \
+        "$url" -o "$tmp/$asset"; then
+  echo >&2
+  echo "[install] could not download a prebuilt binary from:" >&2
+  echo "          $url" >&2
+  echo >&2
+  echo "  This usually means no release has been published for this target yet." >&2
+  echo "  You can build from source instead (needs cmake + a compiler + your GPU SDK):" >&2
+  echo >&2
+  echo "      git clone https://github.com/${GITHUB_REPO}.git" >&2
+  echo "      cd llama-distributed && ./scripts/install/build.sh --accel auto" >&2
+  echo >&2
+  echo "  Then re-run this installer pointed at the local build, or run:" >&2
+  echo "      gpunet doctor      # tells you exactly what's missing" >&2
+  exit 1
+fi
 
 echo "[install] extracting"
 tar -xzf "$tmp/$asset" -C "$tmp"
@@ -120,3 +141,11 @@ else
 fi
 
 echo "[install] done."
+
+# Self-check: tell the user in plain terms whether the rig is actually ready,
+# rather than leaving them to discover a missing dep at first connect. Best
+# effort — never fail the install just because doctor is unhappy.
+if command -v gpunet >/dev/null 2>&1; then
+  echo "[install] running 'gpunet doctor' to confirm readiness…"
+  gpunet doctor || true
+fi

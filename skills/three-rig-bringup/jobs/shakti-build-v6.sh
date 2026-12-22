@@ -67,9 +67,9 @@ echo "--- configure rc=$cfg_rc ---"
 }
 
 echo "--- build ---"
-cmake --build . -j 8 --target dist-node 2>&1 | tail -80
+cmake --build . -j 8 --target gpunet-node 2>&1 | tail -80
 rc=${PIPESTATUS[0]}
 echo "--- build rc=$rc ---"
-ls -la dist-node 2>&1 || true
-file dist-node 2>&1 || true
+ls -la gpunet-node 2>&1 || true
+file gpunet-node 2>&1 || true
 exit $rc

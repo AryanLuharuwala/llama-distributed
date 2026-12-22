@@ -16,7 +16,7 @@ guide. Skim "Quick install" then jump to the symptom-keyed sections below.
 
 `llama-distributed` is a control plane (`dist-server`) that orchestrates two
 flavors of distributed inference across user-supplied GPU/CPU rigs
-(`dist-node`):
+(`gpunet-node`):
 
 1. **LLM pipeline parallel** — transformer layers split across rigs over a
    custom ACTV (activation) wire protocol layered on llama.cpp.
@@ -45,7 +45,7 @@ cd ..
 
 # 4. build the agent (C++)
 cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j --target dist-node dist-server
+cmake --build build -j --target gpunet-node dist-server
 
 # 5. install Python runtime deps (only needed on rigs that will do diffusion)
 python3 -m venv .venv
@@ -53,7 +53,7 @@ source .venv/bin/activate
 pip install torch diffusers transformers accelerate safetensors pillow
 ```
 
-A successful build leaves you with `build/dist-server`, `build/dist-node`,
+A successful build leaves you with `build/dist-server`, `build/gpunet-node`,
 and `python/dpp_runtime/` ready to go.
 
 ---
@@ -80,7 +80,7 @@ curl -sf -b cookies.txt -X POST http://127.0.0.1:8080/api/install_command \
 # 4. Pair the agent (in a second terminal):
 export DIST_DPP_PYTHONPATH=$(pwd)/python
 export DIST_PYTHON=$(pwd)/.venv/bin/python      # venv with torch+diffusers
-./build/dist-node --pair 'distpool://pair?token=<TOKEN>&server=ws://127.0.0.1:8080/ws/agent'
+./build/gpunet-node --pair 'distpool://pair?token=<TOKEN>&server=ws://127.0.0.1:8080/ws/agent'
 ```
 
 Look for `[pair] dpp_caps ok=1` in the agent log. If you see `ok=0`, see
@@ -112,7 +112,7 @@ Pair tokens are single-use; each rig needs its own mint.
 
 ### 🔴 `[pair] dpp_caps ok=0 err=dpp_runtime not importable (exit=1)`
 
-**Cause:** the dist-node probe runs `python3 -c "import dpp_runtime.wire"`
+**Cause:** the gpunet-node probe runs `python3 -c "import dpp_runtime.wire"`
 with `PYTHONPATH=../python` (relative to its CWD) and a generic `python3`.
 On most user installs, one of three things is wrong:
 1. `python3` is the system python with no `torch`/`diffusers`
@@ -125,7 +125,7 @@ On most user installs, one of three things is wrong:
 ```bash
 export DIST_DPP_PYTHONPATH=/absolute/path/to/llama-distributed/python
 export DIST_PYTHON=/absolute/path/to/venv/with/torch/bin/python
-./build/dist-node --pair '...'
+./build/gpunet-node --pair '...'
 ```
 
 **Manual verification (run this BEFORE relaunching the agent):**
@@ -160,7 +160,7 @@ git) all still apply — see the SLURM section below.
 
 ### 🔴 Two rigs show the same `agent_id` in the dashboard
 
-**Cause:** the user launched a second `dist-node` on the same host. The
+**Cause:** the user launched a second `gpunet-node` on the same host. The
 agent persists its identity to `$XDG_STATE_HOME/llama-distributed/`
 (default `~/.local/state/llama-distributed`), so a second instance loads
 the first instance's `agent_key` and the server treats both connections
@@ -171,7 +171,7 @@ as the same rig.
 ```bash
 XDG_STATE_HOME=/tmp/rig-2/state \
 CUDA_VISIBLE_DEVICES="" \
-./build/dist-node --id 'cpu-helper:1' --pair '...'
+./build/gpunet-node --id 'cpu-helper:1' --pair '...'
 ```
 
 ---
@@ -191,7 +191,7 @@ export CXX=/path/to/g++-13
 cmake -B build -DCMAKE_C_COMPILER=$CC -DCMAKE_CXX_COMPILER=$CXX \
   -DGGML_NATIVE=OFF -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF \
   -DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF
-cmake --build build -j --target dist-node
+cmake --build build -j --target gpunet-node
 ```
 
 Why each flag:
@@ -253,7 +253,7 @@ compute nodes typically have no git installed; only the login node does.
    ```bash
    cmake -B build -DDIST_BUILD_CLI_TUI=OFF -DDIST_USE_P2P=OFF ...
    ```
-   `dist-node` (the agent) and `dist-server` don't require FTXUI.
+   `gpunet-node` (the agent) and `dist-server` don't require FTXUI.
 
 2. **You want them** — pre-populate the sources on a host with git, then
    build on the compute node:
@@ -261,7 +261,7 @@ compute nodes typically have no git installed; only the login node does.
    # on login node (has git):
    cmake -B build -S .   # configure-only: triggers FetchContent → _deps/
    # then on compute node:
-   cmake --build build -j --target dist-node
+   cmake --build build -j --target gpunet-node
    ```
    The `_deps/ftxui-src` directory is reused; cmake won't re-fetch.
 
@@ -298,7 +298,7 @@ AND `online=true` from the heartbeat. If `online=true` but
 `dpp_eligible=false`, the dpp_caps probe failed — see the dpp_caps
 section above. If `online=false` despite the agent appearing connected,
 the heartbeat thread crashed (rare); restart the agent and capture
-`/tmp/dist-node-*.log`.
+`/tmp/gpunet-node-*.log`.
 
 ---
 
@@ -374,7 +374,7 @@ If the user hits a *new* installation failure not covered above and they
 have it diagnosed enough to share:
 
 - Open an issue at the repo, attach `build/CMakeFiles/CMakeError.log`
-  and the agent's `/tmp/dist-node-*.log`
+  and the agent's `/tmp/gpunet-node-*.log`
 - Or, if they prefer, dump both logs into a gist and link it
 
 This file (`AGENTS.md`) gets a new section per real-world failure mode,
