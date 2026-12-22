@@ -87,7 +87,13 @@ type dppRuntimeBundle struct {
 func loadDPPRuntimeBundle() *dppRuntimeBundle {
 	dir := os.Getenv("DPP_RUNTIME_DIR")
 	if dir == "" {
-		dir = "python/dpp_runtime"
+		// Post-plugin-split: the diffusion runtime's real code lives in the
+		// sibling packages gpunet_runtime (core transport) + gpunet_engine_diffusion
+		// (worker/backbones); python/dpp_runtime is now a thin compat shim that
+		// imports them.  Ship the whole python/ tree (minus the bits a diffusion
+		// rig doesn't need — see dppBundleSkipDir) so the bundle is self-contained
+		// and `python -m dpp_runtime` resolves on the node exactly as in-repo.
+		dir = "python"
 	}
 	if _, err := os.Stat(dir); err != nil {
 		return nil
@@ -122,7 +128,7 @@ func (b *dppRuntimeBundle) rebuild() error {
 			return err
 		}
 		if info.IsDir() {
-			if info.Name() == "__pycache__" {
+			if dppBundleSkipDir(info.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -185,6 +191,21 @@ func (b *dppRuntimeBundle) rebuild() error {
 	b.tarball = tarbytes
 	b.builtAt = time.Now()
 	return nil
+}
+
+// dppBundleSkipDir reports whether a directory should be excluded from the
+// diffusion runtime bundle.  We ship dpp_runtime (shim), gpunet_runtime (core),
+// and gpunet_engine_diffusion (worker/backbones) — but not the client SDK
+// (python/gpunet) or other engines (python/gpunet_engine_transformers), which
+// a diffusion rig never imports.  Phase 4 replaces this with a per-engine
+// manifest-driven bundle.
+func dppBundleSkipDir(name string) bool {
+	switch name {
+	case "__pycache__", ".pytest_cache", "build", "build-vm",
+		"gpunet", "gpunet_engine_transformers":
+		return true
+	}
+	return false
 }
 
 // maybeRebuild rebuilds at most every 5 minutes.  Cheap on idle.

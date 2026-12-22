@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpunet-runtime"
+version = "0.1.0"
+description = "GPUnet runtime core — engine-agnostic transport for distributed inference"
+requires-python = ">=3.9"
+dependencies = []                       # pure stdlib by design
+
+[tool.setuptools]
+# The package files live in this directory itself (flat repo layout), so map
+# the import package `gpunet_runtime` to ".".  This lets each engine ship as a
+# separate wheel without restructuring the in-repo / node PYTHONPATH layout.
+packages = ["gpunet_runtime"]
+package-dir = { "gpunet_runtime" = "." }

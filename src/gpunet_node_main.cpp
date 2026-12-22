@@ -1703,6 +1703,13 @@ static int run_pair_mode(const std::string& token, const std::string& server,
             }
             return true;
         }
+        // Generalized-engine reqs (e.g. transformers) register a python runtime
+        // at pp_route time but their prompt/decode frames carry no DPP flag.
+        // Try the launcher first; dispatch_actv returns false for normal GGUF
+        // reqs (no such runtime), so those fall through to the LLM-PP path.
+        if (dpp.dispatch_actv(data, n)) {
+            return true;
+        }
         PendingActv pa;
         pa.type     = data[5];
         pa.req_id   = be16(data + 6);
@@ -1962,9 +1969,12 @@ static int run_pair_mode(const std::string& token, const std::string& server,
     };
     auto turn_opt_in = []() {
         if (const char* env = std::getenv("DIST_WITH_TURN"); env && *env) {
-            return env[0] == '1' || env[0] == 't' || env[0] == 'T';
+            // Explicit opt-out only: DIST_WITH_TURN=0/false/no disables it.
+            return !(env[0] == '0' || env[0] == 'f' || env[0] == 'F' ||
+                     env[0] == 'n' || env[0] == 'N');
         }
-        return false; // default off — operator must opt in
+        return true; // default ON — relay-capable nodes relay by default
+                     // (still gated below by relay_capable + a server secret)
     };
     int  coturn_port = 0;
     bool coturn_announced_state = false; // forces an immediate heartbeat on
@@ -2864,7 +2874,24 @@ static int run_pair_mode(const std::string& token, const std::string& server,
                     int is_last  = pull_bool("is_last");
                     std::string shard_url  = pull_str("shard_url");
                     std::string shard_file = pull_str("shard_file");
-                    if (rid >= 0 && si >= 0 && sc > 0) {
+
+                    // Non-GGUF engine (e.g. transformers): the python worker
+                    // loads HF safetensors by model-id — there is no .gguf
+                    // shard to fetch.  Hand off to the generalized launcher,
+                    // which spawns `python -m gpunet_runtime --engine <e>` and
+                    // relays ACTV frames; skip the llama.cpp shard path below.
+                    std::string engine_name = pull_str("engine");
+                    if (!engine_name.empty()) {
+                        std::string eerr;
+                        if (!dpp.handle_engine_route(txt, dpp_python_bin, dpp_module_path, eerr)) {
+                            std::cerr << "[pair] engine_route failed: " << eerr << "\n";
+                        } else {
+                            std::cout << "[pair] engine_route accepted req=" << rid
+                                      << " engine=" << engine_name
+                                      << " model=" << pull_str("model") << "\n";
+                        }
+                    }
+                    if (engine_name.empty() && rid >= 0 && si >= 0 && sc > 0) {
                         pp_req r;
                         r.req_id     = (uint16_t)rid;
                         r.stage_idx  = (uint16_t)si;
@@ -3349,6 +3376,12 @@ static int run_pair_mode(const std::string& token, const std::string& server,
                 constexpr uint8_t DPP_FLAGS = 0x08 | 0x10 | 0x20;
                 if ((m2[16] & DPP_FLAGS) != 0) {
                     dpp.dispatch_actv(m2.data(), m2.size());
+                    continue;
+                }
+                // Generalized-engine reqs (transformers): no DPP flag, but a
+                // python runtime was registered at pp_route time.  Try the
+                // launcher first; returns false for GGUF reqs (fall through).
+                if (dpp.dispatch_actv(m2.data(), m2.size())) {
                     continue;
                 }
                 PendingActv pa;

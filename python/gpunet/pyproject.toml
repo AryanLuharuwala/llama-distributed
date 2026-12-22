@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpunet"
+version = "0.1.0"
+description = "GPUnet client SDK — route HuggingFace inference to a distributed pool"
+requires-python = ">=3.9"
+dependencies = []                       # stdlib-only core (urllib); HF is optional
+
+[project.optional-dependencies]
+# RemoteCausalLM / pipeline shims need a local tokenizer for the ids⇄text
+# round-trip; install with `pip install gpunet[hf]`.
+hf = ["transformers"]
+
+[project.scripts]
+gpunet = "gpunet.cli:main"
+
+[tool.setuptools]
+packages = ["gpunet", "gpunet.activate"]
+package-dir = { "gpunet" = "." }
+
+[tool.setuptools.package-data]
+gpunet = ["gpunet.pth"]

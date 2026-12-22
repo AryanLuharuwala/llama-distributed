@@ -1,0 +1,1 @@
+import os; os.environ.get('GPUNET_AUTO') and __import__('gpunet.activate')

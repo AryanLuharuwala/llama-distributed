@@ -250,7 +250,7 @@ endif()
 add_executable(gpunet-coordinator src/dist_coordinator_main.cpp)
 target_link_libraries(gpunet-coordinator PRIVATE dist_common)
 
-add_executable(gpunet-node         src/dist_node_main.cpp)
+add_executable(gpunet-node         src/gpunet_node_main.cpp)
 target_link_libraries(gpunet-node  PRIVATE dist_common)
 
 add_executable(gpunet-client       src/dist_client_main.cpp)

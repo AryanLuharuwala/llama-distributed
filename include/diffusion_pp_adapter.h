@@ -47,6 +47,22 @@ struct DppFrame {
 struct DppRuntime {
     std::string role;
     std::string model;
+    // Engine selector for the generalized launcher.  Empty = legacy diffusion
+    // (`python -m dpp_runtime --role …`, handshake "DPP_LISTEN ").  Non-empty
+    // (e.g. "transformers") launches `python -m gpunet_runtime --engine <e>
+    // --role <role> --model <model>` and waits for "GPUNET_LISTEN ".  The wire
+    // contract (ACTV over loopback) is identical, so all relay code below is
+    // shared.  See handle_engine_route().
+    std::string engine;
+    // Canonical runtimes_ map key for this runtime ("role:model" for diffusion,
+    // "engine:role:model#lo-hi" for generalized engines).  Stored so
+    // reader_loop's local-routing check compares against the true key instead
+    // of recomputing it (the two schemes differ — see handle_engine_route).
+    std::string key;
+    // Decoder-layer range for generalized-engine pipeline stages (-1 = whole
+    // model / single stage).  Passed to the worker as --block-lo/--block-hi.
+    int         block_lo  = -1;
+    int         block_hi  = -1;
     int         pid       = -1;
     int         sock_fd   = -1;
     uint16_t    port      = 0;
@@ -95,6 +111,22 @@ public:
     // Forward an incoming binary ACTV frame to whichever runtime owns the
     // req_id encoded in the frame.  Returns true if delivered.
     bool dispatch_actv(const uint8_t* data, size_t n);
+
+    // Handle a `pp_route` JSON message that carries a non-empty "engine"
+    // field (currently "transformers").  Generalizes handle_dpp_route to the
+    // gpunet_runtime launcher: spawns `python -m gpunet_runtime --engine <e>
+    // --role <role> --model <model>`, registers (req_id,stage_idx)→runtime so
+    // dispatch_actv ferries the prompt frame in, and pre-queues a CONFIG frame
+    // (FLAG_DPP_CONFIG, JSON {max_tokens,temperature,input,output,...}) so the
+    // worker has generation params before the prompt arrives.  Response token
+    // frames flow back through the shared outbox → WS → server ppPeer.
+    //
+    // role defaults to "stage" (single-role transformers split).  Returns
+    // true if a runtime was spawned/reused; false (err_out set) on parse error.
+    bool handle_engine_route(const std::string& json_msg,
+                             const std::string& python_bin,
+                             const std::string& module_path,
+                             std::string& err_out);
 
     // Used by capability advertising (hello frame).  Reports whether
     // diffusion-PP is locally available (python3 + the dpp_runtime module

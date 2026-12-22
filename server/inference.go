@@ -158,6 +158,10 @@ type inferRequestBody struct {
 	Prompt      string  `json:"prompt"`
 	MaxTokens   int     `json:"max_tokens,omitempty"`
 	Temperature float64 `json:"temperature,omitempty"`
+	// Engine selects the inference backend. "" (default) = the llama.cpp GGUF
+	// pipeline; "transformers" = the HF safetensors pipeline-parallel engine
+	// (python worker launched by the node).  See engine_transformers.go.
+	Engine string `json:"engine,omitempty"`
 	// NLayersOverride lets a caller drive the planner without a bound model
 	// (useful for plumbing tests; ignored once a real model is attached).
 	NLayersOverride int `json:"n_layers,omitempty"`

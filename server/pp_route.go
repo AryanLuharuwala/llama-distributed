@@ -196,7 +196,13 @@ func (s *server) handleInferPP(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	reqID16 := nextReqID()
-	plan, err := s.planPipeline(body.PoolID, uint32(reqID16), body.Model, body.NLayersOverride)
+	var plan *PipelinePlan
+	var err error
+	if body.Engine == "transformers" {
+		plan, err = s.planTransformers(body.PoolID, uint32(reqID16), body.Model, body.NLayersOverride)
+	} else {
+		plan, err = s.planPipeline(body.PoolID, uint32(reqID16), body.Model, body.NLayersOverride)
+	}
 	if err != nil {
 		s.logInference(u.ID, body.PoolID, 0, "", 0, 0, "no_rig")
 		writeErr(w, 503, err.Error())
@@ -406,6 +412,13 @@ func (s *server) handleInferPP(w http.ResponseWriter, r *http.Request) {
 			"is_last":     i == len(plan.Stages)-1,
 			"session_id":  sessionID,
 			"ice_servers": s.iceServersFor(st.AgentID),
+		}
+		// Engine selector: "" (omitted) keeps the legacy llama.cpp GGUF path;
+		// "transformers" tells the node to launch the HF python worker and
+		// carries the sampling knobs it needs to build the worker config frame.
+		if body.Engine != "" {
+			msg["engine"] = body.Engine
+			msg["temperature"] = body.Temperature
 		}
 		// Inter-rig TP group context.  Only set when this stage belongs
 		// to a multi-rig TP group (planner left TPGroupID=-1 otherwise).

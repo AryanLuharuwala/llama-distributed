@@ -266,6 +266,7 @@ bool DppAdapter::handle_dpp_route(const std::string& json_msg,
             auto up = std::make_unique<DppRuntime>();
             up->role  = role;
             up->model = model;
+            up->key   = key;
             target = up.get();
             target->launcher = std::thread(&DppAdapter::launch_python, this,
                                            target, python_bin, module_path);
@@ -277,6 +278,90 @@ bool DppAdapter::handle_dpp_route(const std::string& json_msg,
     // their _cfg_buf dict (req_id space is uint16; bounded but pointless).
     if (!cfg_json.empty() && target != nullptr && role == "unet") {
         DppFrame f = make_config_frame((uint16_t)rid, (uint16_t)stage_idx, cfg_json);
+        target->send_or_buffer(f);
+    }
+    return true;
+}
+
+bool DppAdapter::handle_engine_route(const std::string& json_msg,
+                                     const std::string& python_bin,
+                                     const std::string& module_path,
+                                     std::string& err_out) {
+    long long rid       = json_int(json_msg, "req_id");
+    long long stage_idx = json_int(json_msg, "stage_idx");
+    std::string engine = json_str(json_msg, "engine");
+    std::string model  = json_str(json_msg, "model");
+    std::string role   = json_str(json_msg, "role");
+    if (role.empty()) role = "stage";              // transformers single-role split
+    if (rid < 0 || engine.empty() || model.empty()) {
+        err_out = "engine_route: missing req_id, engine, or model";
+        return false;
+    }
+    if (stage_idx < 0) stage_idx = 0;
+
+    // Parse a JSON double without a full parser (max_tokens uses json_int).
+    auto json_double = [&](const char* key) -> double {
+        std::string k = std::string("\"") + key + "\":";
+        auto p = json_msg.find(k);
+        if (p == std::string::npos) return 0.0;
+        size_t s = p + k.size();
+        while (s < json_msg.size() && (json_msg[s] == ' ' || json_msg[s] == '\t')) ++s;
+        size_t e = s;
+        while (e < json_msg.size() &&
+               (isdigit((unsigned char)json_msg[e]) || json_msg[e] == '.' ||
+                json_msg[e] == '-' || json_msg[e] == '+' ||
+                json_msg[e] == 'e' || json_msg[e] == 'E')) ++e;
+        if (s == e) return 0.0;
+        try { return std::stod(json_msg.substr(s, e - s)); } catch (...) { return 0.0; }
+    };
+
+    long long mt = json_int(json_msg, "max_tokens");
+    uint32_t max_tokens = (mt > 0) ? (uint32_t)mt : 128;
+    double temperature = json_double("temperature");
+
+    // Decoder-layer range for this stage (pipeline parallel).  -1 = whole model.
+    long long lo = json_int(json_msg, "layer_lo");
+    long long hi = json_int(json_msg, "layer_hi");
+    int block_lo = (lo >= 0) ? (int)lo : -1;
+    int block_hi = (hi >  0) ? (int)hi : -1;
+
+    // Key includes engine + layer range so a rig can host distinct engines AND
+    // multiple pipeline stages of the same model concurrently without collision.
+    std::string key = engine + ":" + role + ":" + model +
+                      "#" + std::to_string(block_lo) + "-" + std::to_string(block_hi);
+    {
+        std::lock_guard<std::mutex> lk(req_mu_);
+        req_to_runtime_[reqStageKey((uint16_t)rid, (uint16_t)stage_idx)] = key;
+    }
+
+    DppRuntime* target = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(runtimes_mu_);
+        if (DppRuntime* existing = find_runtime_locked(key); existing != nullptr) {
+            target = existing;
+        } else {
+            auto up = std::make_unique<DppRuntime>();
+            up->engine   = engine;
+            up->role     = role;
+            up->model    = model;
+            up->key      = key;
+            up->block_lo = block_lo;
+            up->block_hi = block_hi;
+            target = up.get();
+            target->launcher = std::thread(&DppAdapter::launch_python, this,
+                                           target, python_bin, module_path);
+            runtimes_.emplace(key, std::move(up));
+        }
+    }
+
+    // Pre-queue the generation config so the worker has it before the prompt
+    // ACTV frame arrives (sent text-mode: prompt utf-8 in, token utf-8 out —
+    // matches the existing pp SSE contract the server's ppPeer drains).
+    if (target != nullptr) {
+        std::string cfg = "{\"max_tokens\":" + std::to_string(max_tokens) +
+                          ",\"temperature\":" + std::to_string(temperature) +
+                          ",\"input\":\"text\",\"output\":\"text\",\"stop_eos\":true}";
+        DppFrame f = make_config_frame((uint16_t)rid, (uint16_t)stage_idx, cfg);
         target->send_or_buffer(f);
     }
     return true;
@@ -345,20 +430,42 @@ void DppAdapter::launch_python(DppRuntime* rt,
     if (pid == 0) {
         ::dup2(stdout_pipe[1], STDOUT_FILENO);
         ::close(stdout_pipe[0]); ::close(stdout_pipe[1]);
+        // NOTE: orphan-reaping is handled worker-side via a getppid() watchdog
+        // (gpunet_runtime.serve) rather than PR_SET_PDEATHSIG here — the latter
+        // fires on the death of the *launcher thread*, not the node process,
+        // and would kill the worker the instant launch_python returns.
         std::string pp = "PYTHONPATH=" + module_path;
         if (const char* old = std::getenv("PYTHONPATH"); old && *old) {
             pp += ":"; pp += old;
         }
         ::putenv(const_cast<char*>(strdup(pp.c_str())));
-        const char* argv[] = {
-            python_bin.c_str(),
-            "-m", "dpp_runtime",
-            "--role", rt->role.c_str(),
-            "--model", rt->model.c_str(),
-            "--port", "0",
-            nullptr,
-        };
-        ::execvp(python_bin.c_str(), const_cast<char* const*>(argv));
+        // Legacy diffusion path vs generalized gpunet_runtime launcher.
+        if (rt->engine.empty()) {
+            const char* argv[] = {
+                python_bin.c_str(),
+                "-m", "dpp_runtime",
+                "--role", rt->role.c_str(),
+                "--model", rt->model.c_str(),
+                "--port", "0",
+                nullptr,
+            };
+            ::execvp(python_bin.c_str(), const_cast<char* const*>(argv));
+        } else {
+            std::string lo = std::to_string(rt->block_lo);
+            std::string hi = std::to_string(rt->block_hi);
+            const char* argv[] = {
+                python_bin.c_str(),
+                "-m", "gpunet_runtime",
+                "--engine", rt->engine.c_str(),
+                "--role", rt->role.c_str(),
+                "--model", rt->model.c_str(),
+                "--block-lo", lo.c_str(),
+                "--block-hi", hi.c_str(),
+                "--port", "0",
+                nullptr,
+            };
+            ::execvp(python_bin.c_str(), const_cast<char* const*>(argv));
+        }
         std::fprintf(stderr, "[dpp] execvp(%s) failed: %s\n",
                      python_bin.c_str(), strerror(errno));
         _exit(127);
@@ -367,6 +474,9 @@ void DppAdapter::launch_python(DppRuntime* rt,
     ::close(stdout_pipe[1]);
     set_nonblock(stdout_pipe[0], true);
 
+    // Engine-specific handshake token printed by the worker on stdout,
+    // immediately followed by the port number.
+    const std::string token = rt->engine.empty() ? "DPP_LISTEN " : "GPUNET_LISTEN ";
     std::string buf;
     int port = -1;
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(300);
@@ -375,11 +485,11 @@ void DppAdapter::launch_python(DppRuntime* rt,
         ssize_t k = ::read(stdout_pipe[0], tmp, sizeof(tmp));
         if (k > 0) {
             buf.append(tmp, tmp + k);
-            auto p = buf.find("DPP_LISTEN ");
+            auto p = buf.find(token);
             if (p != std::string::npos) {
                 auto end = buf.find('\n', p);
                 if (end != std::string::npos) {
-                    std::string num = buf.substr(p + 11, end - p - 11);
+                    std::string num = buf.substr(p + token.size(), end - p - token.size());
                     try { port = std::stoi(num); } catch (...) { port = -1; }
                 }
             }
@@ -526,7 +636,7 @@ void DppAdapter::reader_loop(DppRuntime* rt) {
                     auto it = req_to_runtime_.find(reqStageKey(rid, stage));
                     if (it != req_to_runtime_.end()) next_key = it->second;
                 }
-                if (!next_key.empty() && next_key != (rt->role + ":" + rt->model)) {
+                if (!next_key.empty() && next_key != rt->key) {
                     DppRuntime* next_rt = nullptr;
                     {
                         std::lock_guard<std::mutex> lk(runtimes_mu_);
@@ -970,6 +1080,28 @@ bool DppAdapter::handle_sdcpp_route(const std::string& json_msg,
     char cfg_buf[32]; std::snprintf(cfg_buf, sizeof(cfg_buf), "%.4f", cfg);
     cmd += ",\"cfg\":";    cmd += cfg_buf;
     cmd += ",\"seed\":";   cmd += std::to_string(seed);
+
+    // Optional image-mode passthrough: img2img / inpaint / ControlNet / hi-res.
+    // Forward only the fields the caller actually set so a plain txt2img request
+    // stays byte-for-byte unchanged.
+    auto fwd_str = [&](const char* key) {
+        std::string v = json_extract_string(json_msg, key);
+        if (!v.empty()) { cmd += ",\""; cmd += key; cmd += "\":\""; cmd += json_escape_str(v); cmd += "\""; }
+    };
+    auto fwd_num = [&](const char* key) {
+        // -1 sentinel means "absent" for these optional numerics.
+        double v = json_extract_double(json_msg, key, -1.0);
+        if (v >= 0.0) { char b[32]; std::snprintf(b, sizeof(b), "%.4f", v);
+            cmd += ",\""; cmd += key; cmd += "\":"; cmd += b; }
+    };
+    fwd_str("init_image_b64");
+    fwd_str("mask_image_b64");
+    fwd_str("control_image_b64");
+    fwd_str("control_net_path");
+    fwd_num("strength");
+    fwd_num("control_strength");
+    fwd_num("hires_scale");
+    fwd_num("hires_denoise");
     cmd += "}\n";
 
     bool sent = false;

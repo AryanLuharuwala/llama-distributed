@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpunet-engine-diffusion"
+version = "0.1.0"
+description = "GPUnet diffusion pipeline-parallel engine (SD/SDXL/SD3/Flux/PixArt + video DiTs)"
+requires-python = ">=3.9"
+dependencies = [
+    "gpunet-runtime",
+    "torch",
+    "diffusers",
+    "transformers",
+    "accelerate",
+    "safetensors",
+]
+
+# Discovered by gpunet_runtime.registry via the "gpunet.engines" group.
+[project.entry-points."gpunet.engines"]
+diffusion = "gpunet_engine_diffusion:ENGINE"
+
+[tool.setuptools]
+packages = ["gpunet_engine_diffusion"]
+package-dir = { "gpunet_engine_diffusion" = "." }
