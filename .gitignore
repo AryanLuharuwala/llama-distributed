@@ -31,6 +31,20 @@ server/*.sqlite-wal
 # Local-only built binaries (built via scripts/build.sh, not source)
 /cmd/dist-turn/dist-turn
 /cmd/surd/surd
+/cmd/gpunet/cli
+/cmd/gpunet/gpunet
+/cmd/gpunet-turn/turn
+/cmd/gpunet-turn/dist-turn
+/cmd/gpunet-turn/gpunet-turn
+/audit/fuzz/fuzz_natpmp_resp
+/audit/fuzz/fuzz_tensor_recv
+/audit/fuzz/fuzz_vm_tensor_write
+
+# Python packaging output
+*.egg-info/
+
+# Generated images
+server/comfy-out/
 
 # Model weights — large, not source
 server/models-store/
