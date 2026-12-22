@@ -23,10 +23,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -58,6 +61,19 @@ type sdcppRequestBody struct {
 	// and delegates each per-step UNet eval to an N-stage block chain). 0/1 →
 	// the classic role-chain / full path.
 	UnetStages int
+
+	// Image-mode inputs (img2img / inpaint / ControlNet / hi-res). All optional
+	// and base64-encoded so they ride the JSON control frames unchanged. These
+	// flow through the "full" path and the N-way remote-denoise host (both run
+	// generate_image() locally); the 3-hop role chain ignores them.
+	InitImageB64    string  // img2img source (PNG/JPG)
+	Strength        float64 // img2img denoise strength 0..1
+	MaskB64         string  // inpaint mask (single channel)
+	ControlImageB64 string  // ControlNet conditioning image
+	ControlStrength float64 // ControlNet strength 0..1
+	ControlNetPath  string  // rig-local control-net model (required for ControlNet)
+	HiresScale      int     // latent hi-res upscale factor (0/1 = off, 2, 4…)
+	HiresDenoise    float64 // hi-res refinement strength 0..1
 }
 
 // runSdcppComfyJob owns the comfy_jobs row for an sd.cpp run.  Drives
@@ -145,6 +161,17 @@ func (s *server) executeSdcppInference(ctx context.Context, userID int64, body s
 		plannerName = body.Model
 	}
 
+	// Auto-N: when the caller asked us to decide (sdcppStagesAuto), resolve
+	// the split degree from the live fleet right here, so it reflects what's
+	// online at run time rather than at page load. recommendSdcppStages
+	// returns 1 whenever a real split isn't possible, which falls through to
+	// the single-rig path below.
+	if body.UnetStages == sdcppStagesAuto {
+		rec := s.recommendSdcppStages(ctx, userID, body.Model)
+		body.UnetStages = rec.Stages
+		log.Printf("sdcpp auto-N: chose %d stage(s) — %s", rec.Stages, rec.Reason)
+	}
+
 	// CF12-W7: N-way distributed UNet (remote-denoise). Needs a host rig
 	// (full pipeline) + >=2 unet_blocks rigs distinct from it. Falls through
 	// to the classic role chain / full path when not satisfiable.
@@ -161,7 +188,7 @@ func (s *server) executeSdcppInference(ctx context.Context, userID int64, body s
 				}
 			}
 			if len(blockRigs) >= 2 {
-				return s.runSdcppUnetSplit(ctx, reqID, ch, host, blockRigs, body)
+				return s.runSdcppUnetSplit(ctx, userID, reqID, ch, host, blockRigs, body)
 			}
 		}
 		// not enough rigs for the requested split — fall back below.
@@ -250,6 +277,67 @@ func (s *server) runSdcppRoleChain(ctx context.Context, reqID uint16,
 	return waitForDonePNG(ctx, ch)
 }
 
+// fetchImageB64 downloads an http(s) image URL and returns it base64-encoded,
+// for the API-parity path where a caller passes init_image_url instead of
+// inlining bytes. Bounded (scheme + 16 MiB + timeout) since the worker can't
+// fetch URLs itself. Returns "" on any failure — the caller treats img2img as
+// absent rather than failing the whole job.
+func fetchImageB64(ctx context.Context, url string) string {
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		return ""
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, "GET", url, nil)
+	if err != nil {
+		return ""
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(data)
+}
+
+// addSdcppImageModes copies the optional img2img / inpaint / ControlNet / hi-res
+// fields from the request onto a worker command map, only when set, so a plain
+// txt2img frame stays byte-for-byte unchanged. Shared by the "full" path and
+// the N-way remote-denoise host (both run generate_image() locally).
+func addSdcppImageModes(msg map[string]any, body sdcppRequestBody) {
+	if body.InitImageB64 != "" {
+		msg["init_image_b64"] = body.InitImageB64
+		if body.Strength > 0 {
+			msg["strength"] = body.Strength
+		}
+	}
+	if body.MaskB64 != "" {
+		msg["mask_image_b64"] = body.MaskB64
+	}
+	if body.ControlImageB64 != "" {
+		msg["control_image_b64"] = body.ControlImageB64
+		if body.ControlStrength > 0 {
+			msg["control_strength"] = body.ControlStrength
+		}
+		if body.ControlNetPath != "" {
+			msg["control_net_path"] = body.ControlNetPath
+		}
+	}
+	if body.HiresScale > 1 {
+		msg["hires_scale"] = body.HiresScale
+		if body.HiresDenoise > 0 {
+			msg["hires_denoise"] = body.HiresDenoise
+		}
+	}
+}
+
 // runSdcppFull dispatches a single `sdcpp_route` frame to a rig that
 // advertises the "full" role and waits for sdcpp_done.
 //
@@ -290,6 +378,7 @@ func (s *server) runSdcppFull(ctx context.Context, reqID uint16,
 	if body.ClipSkip != 0 {
 		msg["clip_skip"] = body.ClipSkip
 	}
+	addSdcppImageModes(msg, body)
 	ac.send(msg)
 	return waitForDonePNG(ctx, ch)
 }
@@ -403,5 +492,30 @@ func applyComfyParamsToSdcppBody(params string, b *sdcppRequestBody) {
 	}
 	if v, ok := numericInt(m["unet_stages"]); ok && v > 0 {
 		b.UnetStages = v
+	}
+	// Image-mode params (img2img / inpaint / ControlNet / hi-res).
+	if v, ok := m["init_image_b64"].(string); ok {
+		b.InitImageB64 = v
+	}
+	if v, ok := numericFloat(m["strength"]); ok && v >= 0 {
+		b.Strength = v
+	}
+	if v, ok := m["mask_image_b64"].(string); ok {
+		b.MaskB64 = v
+	}
+	if v, ok := m["control_image_b64"].(string); ok {
+		b.ControlImageB64 = v
+	}
+	if v, ok := numericFloat(m["control_strength"]); ok && v >= 0 {
+		b.ControlStrength = v
+	}
+	if v, ok := m["control_net_path"].(string); ok {
+		b.ControlNetPath = v
+	}
+	if v, ok := numericInt(m["hires_scale"]); ok && v > 0 {
+		b.HiresScale = v
+	}
+	if v, ok := numericFloat(m["hires_denoise"]); ok && v >= 0 {
+		b.HiresDenoise = v
 	}
 }

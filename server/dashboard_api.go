@@ -322,10 +322,35 @@ func (s *server) handleMeEarnings(w http.ResponseWriter, r *http.Request) {
 			"input_tokens":  totalIn,
 			"output_tokens": totalOut,
 		},
-		"daily":    daily,
-		"per_rig":  perRig,
-		"per_pool": perPool,
+		"streak_days": computeStreakDays(daily),
+		"daily":       daily,
+		"per_rig":     perRig,
+		"per_pool":    perPool,
 	})
+}
+
+// computeStreakDays counts consecutive days (ending today or yesterday) on
+// which this user's rigs served at least one request — the engagement number
+// a lender actually cares about. Today being empty doesn't break the streak
+// (the day isn't over); a gap before that does.
+func computeStreakDays(daily []earningsBucket) int {
+	have := make(map[string]bool, len(daily))
+	for _, b := range daily {
+		if b.Requests > 0 {
+			have[b.Period] = true
+		}
+	}
+	const dayFmt = "2006-01-02"
+	day := time.Now().UTC()
+	if !have[day.Format(dayFmt)] {
+		day = day.AddDate(0, 0, -1) // grace for the in-progress day
+	}
+	streak := 0
+	for have[day.Format(dayFmt)] {
+		streak++
+		day = day.AddDate(0, 0, -1)
+	}
+	return streak
 }
 
 // ─── /api/pools/{id}/topology ─────────────────────────────────────────────

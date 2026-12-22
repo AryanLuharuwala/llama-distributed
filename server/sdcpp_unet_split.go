@@ -23,8 +23,95 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"log"
 	"strconv"
+	"time"
 )
+
+// sdcppStageHardTimeout bounds how long we wait for one block-stage eval
+// before treating the rig as gone and failing over. A single block-range
+// eval is sub-second for SD1.5; this is a generous ceiling that only trips
+// for a wedged or silently-dead rig (the common drop case is caught faster
+// by the online probe below).
+const sdcppStageHardTimeout = 4 * time.Minute
+
+// errStageGone signals that a block-stage rig dropped (disconnected, channel
+// closed, or exceeded the hard timeout) — the trigger for failover. Distinct
+// from a worker-reported sdcppResultError, which is a real compute failure we
+// must not paper over by retrying on another rig.
+var errStageGone = errors.New("sdcpp stage rig gone")
+
+// sdcppSplitState carries the live stage→rig assignment plus a pool of spare
+// helper rigs, so a stage whose rig drops mid-generation can be reassigned
+// without failing the whole job. The maker just sees a slightly longer wait.
+type sdcppSplitState struct {
+	blockRigs   []sdcppRoleAgent // stage i is served by blockRigs[i] (mutated on failover)
+	spares      []sdcppRoleAgent // online unet_blocks rigs not yet in the chain
+	modelPathOf func(sdcppRoleAgent) string
+}
+
+func (c *sdcppSplitState) inUse(a sdcppRoleAgent) bool {
+	for _, r := range c.blockRigs {
+		if r.UserID == a.UserID && r.AgentID == a.AgentID {
+			return true
+		}
+	}
+	return false
+}
+
+// replace swaps stage i's rig for a fresh, still-online spare. Returns false
+// when the bench is empty — the only case where a dropped stage fails the job.
+func (c *sdcppSplitState) replace(i int, s *server) bool {
+	for len(c.spares) > 0 {
+		cand := c.spares[0]
+		c.spares = c.spares[1:]
+		if !s.hub.agentOnline(cand.UserID, cand.AgentID) || c.inUse(cand) {
+			continue
+		}
+		c.blockRigs[i] = cand
+		return true
+	}
+	return false
+}
+
+// waitForStageFrame waits for one unet_blocks result, but unlike
+// waitForRoleFrame it actively probes the rig's liveness so a disconnect is
+// caught in ~2s instead of hanging until the job timeout. Returns errStageGone
+// (→ failover) on drop/timeout, a real error on a worker error frame.
+func (s *server) waitForStageFrame(ctx context.Context, ch chan sdcppResultMsg, rig sdcppRoleAgent) (string, error) {
+	probe := time.NewTicker(2 * time.Second)
+	defer probe.Stop()
+	hard := time.NewTimer(sdcppStageHardTimeout)
+	defer hard.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-hard.C:
+			return "", errStageGone
+		case <-probe.C:
+			if !s.hub.agentOnline(rig.UserID, rig.AgentID) {
+				return "", errStageGone
+			}
+		case m, ok := <-ch:
+			if !ok {
+				return "", errStageGone
+			}
+			switch m.Kind {
+			case sdcppResultRoleDone:
+				if m.Role == "unet_blocks" {
+					return m.FrameB64, nil
+				}
+			case sdcppResultError:
+				return "", errors.New("sdcpp unet_blocks: " + m.ErrMsg)
+			case sdcppResultDone:
+				return "", errors.New("sdcpp: unexpected done frame mid-stage")
+			default:
+				// progress — keep waiting
+			}
+		}
+	}
+}
 
 // ── minimal SDCD writer ──────────────────────────────────────────────────
 // We only ever WRAP tensors whose bytes are already SDT frames (produced by
@@ -136,7 +223,7 @@ func (s *server) dispatchSdcppBlockStage(target sdcppRoleAgent, reqID uint16,
 // runSdcppUnetSplit drives a distributed-UNet generation: dispatch
 // sdr_generate_remote to the host, service its per-step need_denoise requests
 // by running the N-stage block chain, and return the final PNG.
-func (s *server) runSdcppUnetSplit(ctx context.Context, reqID uint16,
+func (s *server) runSdcppUnetSplit(ctx context.Context, userID int64, reqID uint16,
 	ch chan sdcppResultMsg, host sdcppRoleAgent, blockRigs []sdcppRoleAgent,
 	body sdcppRequestBody) ([]byte, error) {
 
@@ -151,8 +238,24 @@ func (s *server) runSdcppUnetSplit(ctx context.Context, reqID uint16,
 		return body.ModelPath
 	}
 
+	// Build the failover bench: online unet_blocks rigs not already hosting or
+	// assigned to a stage. If a stage's rig drops mid-generation we pull from
+	// here so the maker sees a longer wait, not a failure.
+	st := &sdcppSplitState{blockRigs: blockRigs, modelPathOf: modelPathOf}
+	for _, cand := range s.sdcppOnlineByRole(ctx, userID, "unet_blocks") {
+		if cand.UserID == host.UserID && cand.AgentID == host.AgentID {
+			continue
+		}
+		if st.inUse(cand) {
+			continue
+		}
+		st.spares = append(st.spares, cand)
+	}
+
 	// Kick off the host's full generate; it will emit need_denoise per eval.
-	if !s.dispatchSdcppWorkerCmd(host, reqID, map[string]any{
+	// The host runs TE+sampler+VAE locally, so img2img / inpaint / ControlNet /
+	// hi-res ride here and compose with the remote UNet split for free.
+	hostCmd := map[string]any{
 		"cmd":             "sdr_generate_remote",
 		"req_id":          int(reqID),
 		"model_path":      modelPathOf(host),
@@ -164,7 +267,9 @@ func (s *server) runSdcppUnetSplit(ctx context.Context, reqID uint16,
 		"cfg":             body.CFG,
 		"seed":            body.Seed,
 		"sampler":         body.Sampler,
-	}) {
+	}
+	addSdcppImageModes(hostCmd, body)
+	if !s.dispatchSdcppWorkerCmd(host, reqID, hostCmd) {
 		return nil, errors.New("sdcpp host rig offline at dispatch time")
 	}
 
@@ -185,7 +290,7 @@ func (s *server) runSdcppUnetSplit(ctx context.Context, reqID uint16,
 			case sdcppResultError:
 				return nil, errors.New("sdcpp split: " + m.ErrMsg)
 			case sdcppResultNeedDenoise:
-				eps, err := s.runSdcppBlockChainEval(ctx, reqID, ch, blockRigs, modelPathOf, m)
+				eps, err := s.runSdcppBlockChainEval(ctx, reqID, ch, st, m)
 				if err != nil {
 					return nil, err
 				}
@@ -207,11 +312,10 @@ func (s *server) runSdcppUnetSplit(ctx context.Context, reqID uint16,
 // SDCD frames and runs the N contiguous block stages, chaining the carry.
 // Returns the final noise_pred (eps) as base64 SDT.
 func (s *server) runSdcppBlockChainEval(ctx context.Context, reqID uint16,
-	ch chan sdcppResultMsg, blockRigs []sdcppRoleAgent,
-	modelPathOf func(sdcppRoleAgent) string, ev sdcppResultMsg) (string, error) {
+	ch chan sdcppResultMsg, st *sdcppSplitState, ev sdcppResultMsg) (string, error) {
 
 	total := ev.BlockTotal
-	stages := len(blockRigs)
+	stages := len(st.blockRigs)
 	ranges := partitionBlocks(total, stages)
 	if ranges == nil {
 		return "", errors.New("sdcpp split: bad block_total " + strconv.Itoa(total) +
@@ -237,15 +341,42 @@ func (s *server) runSdcppBlockChainEval(ctx context.Context, reqID uint16,
 
 	upld := stepX
 	for i, r := range ranges {
-		if !s.dispatchSdcppBlockStage(blockRigs[i], reqID, modelPathOf(blockRigs[i]),
-			sdcdB64, upld, r[0], r[1], total, ev.NeedT, "euler_a") {
-			return "", errors.New("sdcpp block rig offline at stage " + strconv.Itoa(i))
-		}
-		frame, err := waitForRoleFrame(ctx, ch, "unet_blocks")
+		frame, err := s.runStageWithFailover(ctx, reqID, ch, st, i, sdcdB64, upld, r[0], r[1], total, ev.NeedT)
 		if err != nil {
 			return "", err
 		}
 		upld = frame // chain the carry; the final stage's frame is the eps SDT
 	}
 	return upld, nil
+}
+
+// runStageWithFailover dispatches one block stage and waits for its result,
+// reassigning to a spare rig (and retrying with the same input — each stage is
+// stateless per eval) whenever the assigned rig is offline at dispatch or
+// drops mid-eval. Only a real worker error or an empty bench ends the job.
+func (s *server) runStageWithFailover(ctx context.Context, reqID uint16,
+	ch chan sdcppResultMsg, st *sdcppSplitState, i int,
+	sdcdB64, upld string, lo, hi, total int, t float64) (string, error) {
+	for {
+		rig := st.blockRigs[i]
+		if !s.dispatchSdcppBlockStage(rig, reqID, st.modelPathOf(rig),
+			sdcdB64, upld, lo, hi, total, t, "euler_a") {
+			if st.replace(i, s) {
+				log.Printf("sdcpp failover: stage %d rig %s offline at dispatch → %s",
+					i, rig.AgentID, st.blockRigs[i].AgentID)
+				continue
+			}
+			return "", errors.New("sdcpp stage " + strconv.Itoa(i) + ": rig offline, no spare available")
+		}
+		frame, err := s.waitForStageFrame(ctx, ch, rig)
+		if err == nil {
+			return frame, nil
+		}
+		if errors.Is(err, errStageGone) && st.replace(i, s) {
+			log.Printf("sdcpp failover: stage %d rig %s dropped mid-eval → %s (retrying)",
+				i, rig.AgentID, st.blockRigs[i].AgentID)
+			continue
+		}
+		return "", err
+	}
 }

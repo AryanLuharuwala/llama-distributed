@@ -689,8 +689,21 @@ func (s *server) handleComfyGenerate(w http.ResponseWriter, r *http.Request) {
 			Model:     body.ModelName,
 			ModelPath: body.SdcppModelPath,
 			Prompt:    body.Prompt,
+			// Top-level unet_stages is the Studio control (incl. the
+			// sdcppStagesAuto sentinel). applyComfyParams can still override
+			// from params when an API caller put it there.
+			UnetStages: body.UnetStages,
 		}
 		applyComfyParamsToSdcppBody(params, &sdBody)
+		// API-parity: a top-level init_image_url + strength (the same shape the
+		// DPP path accepts) maps onto img2img. The browser inlines bytes via
+		// params instead, so only fetch when a URL was given and nothing inline.
+		if sdBody.InitImageB64 == "" && body.InitImageURL != "" {
+			sdBody.InitImageB64 = fetchImageB64(jobCtx, body.InitImageURL)
+		}
+		if sdBody.Strength == 0 && body.Strength > 0 {
+			sdBody.Strength = body.Strength
+		}
 		go s.runSdcppComfyJob(jobCtx, u.ID, jobID, sdBody)
 		writeJSON(w, 200, map[string]any{"job_id": jobID, "status": "queued", "kind": "image", "backend": "sdcpp"})
 		return

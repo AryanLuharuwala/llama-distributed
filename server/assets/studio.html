@@ -10,7 +10,7 @@
 <style>
 :root{
   --bg:#fafafb;--card:#fff;--line:#ececef;--line-2:#e2e2e7;--ink:#16161a;--muted:#6b6b76;--faint:#9a9aa5;
-  --accent:#6d5cff;--accent-2:#8b7bff;--accent-soft:#efecff;--ok:#16a34a;--ok-soft:#e9f7ee;
+  --accent:#6d5cff;--accent-2:#8b7bff;--accent-soft:#efecff;--ok:#16a34a;--ok-soft:#e9f7ee;--warn:#b45309;
   --radius:14px;--radius-sm:10px;--shadow:0 1px 2px rgba(16,16,26,.04),0 8px 24px -12px rgba(16,16,26,.12);
   --sans:'Inter',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,Menlo,monospace;
 }
@@ -29,7 +29,7 @@ a{color:inherit;text-decoration:none}button{font-family:inherit;cursor:pointer}
 main{padding:30px 0 80px}
 .hi{font-size:26px;font-weight:700;letter-spacing:-.02em}
 .sub{color:var(--muted);font-size:14.5px;margin-bottom:24px}
-.work{display:grid;grid-template-columns:360px 1fr;gap:18px;align-items:start}
+.work{display:grid;grid-template-columns:380px 1fr;gap:18px;align-items:start}
 @media(max-width:860px){.work{grid-template-columns:1fr}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:20px 22px}
 .card h2{font-size:15.5px;font-weight:600;margin-bottom:14px}
@@ -38,17 +38,42 @@ input,textarea,select{width:100%;background:#fff;border:1px solid var(--line-2);
 input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 textarea{min-height:64px;resize:vertical}
 .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+/* presets */
+.presets{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.preset{text-align:left;background:#fff;border:1px solid var(--line-2);border-radius:var(--radius-sm);padding:10px 12px;transition:.15s}
+.preset:hover{border-color:var(--accent-2)}
+.preset.on{border-color:var(--accent);background:var(--accent-soft)}
+.preset .pn{font-size:13px;font-weight:600;color:var(--ink)}
+.preset .pd{font-size:11px;color:var(--muted);margin-top:1px}
+.linkbtn{background:none;border:none;color:var(--accent);font-size:12.5px;font-weight:600;padding:8px 0 0;cursor:pointer}
+.linkbtn:hover{text-decoration:underline}
+/* distribution */
 .dist{margin-top:18px;padding:14px 16px;border:1px solid var(--accent-soft);background:var(--accent-soft);border-radius:var(--radius-sm)}
-.dist .hd{display:flex;justify-content:space-between;align-items:baseline}
+.dist .hd{display:flex;justify-content:space-between;align-items:center}
 .dist .t{font-size:12px;font-weight:600;color:var(--accent);text-transform:uppercase;letter-spacing:.05em}
-.dist .v{font-size:24px;font-weight:700}.dist .v span{color:var(--accent)}
-.dist input[type=range]{margin-top:8px;accent-color:var(--accent)}
-.dist .s{font-size:12px;color:var(--muted);margin-top:7px}
+.dist .s{font-size:12.5px;color:var(--muted);margin-top:8px;line-height:1.5}
+.dist input[type=range]{margin-top:10px;accent-color:var(--accent)}
+.switch{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:var(--ink);margin:0}
+.switch input{width:auto;accent-color:var(--accent)}
+/* advanced */
+.adv{margin-top:6px;padding-top:6px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:none;border-radius:10px;font-weight:600;font-size:14px}
 .go{margin-top:18px;width:100%;background:var(--accent);color:#fff;padding:12px}
 .go:hover{background:#5b49f0}.go:disabled{opacity:.5;cursor:not-allowed}
 .err{color:#dc2626;font-size:13px;margin-top:10px}
 .hint{font-size:12px;color:var(--faint);margin-top:8px;line-height:1.55}
+/* get-model panel */
+.getm{margin-top:8px;border:1px solid var(--line-2);border-radius:var(--radius-sm);padding:12px}
+.getm .res{border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden;max-height:200px;overflow-y:auto;margin-top:8px}
+.getm .row{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer;border-bottom:1px solid var(--line)}
+.getm .row:hover{background:var(--accent-soft)}
+.getm .row:last-child{border-bottom:none}
+.getm .rid{flex:1;min-width:0;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.badge{font-size:11px;color:#0a7f5b;background:var(--ok-soft);padding:2px 8px;border-radius:99px;white-space:nowrap}
+.fetchbar{margin-top:10px;font-size:12.5px;color:var(--muted)}
+.fetchbar .bp{height:4px;background:var(--line);border-radius:99px;margin-top:6px;overflow:hidden}
+.fetchbar .bp i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s}
+/* pipeline */
 .pipe{margin-bottom:16px}
 .stages{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .node{flex:1;min-width:92px;border:1px solid var(--line-2);border-radius:var(--radius-sm);background:#fff;padding:11px 12px;position:relative;transition:.2s}
@@ -62,7 +87,14 @@ textarea{min-height:64px;resize:vertical}
 .statusbar .ph{text-transform:uppercase;letter-spacing:.04em;font-size:11.5px}
 .barp{height:4px;background:var(--line);border-radius:99px;margin-top:8px;overflow:hidden}.barp i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s}
 .preview{margin-top:16px;border:1px solid var(--line);border-radius:var(--radius);background:#f4f4f6;min-height:300px;display:flex;align-items:center;justify-content:center;overflow:hidden}
-.preview img{max-width:100%;display:block}.preview .e{color:var(--faint);font-size:13px}
+.preview img{max-width:100%;display:block}.preview video{max-width:100%;display:block}.preview .e{color:var(--faint);font-size:13px}
+/* mode toggle (Quick / Workflow) */
+.modes{display:inline-flex;gap:2px;background:#f0f0f3;border:1px solid var(--line-2);border-radius:11px;padding:3px;margin-bottom:20px}
+.modes button{border:none;background:none;font-size:13.5px;font-weight:600;color:var(--muted);padding:7px 16px;border-radius:8px}
+.modes button.on{background:#fff;color:var(--ink);box-shadow:var(--shadow)}
+.nodes{border:1px solid var(--line);border-radius:var(--radius-sm);max-height:200px;overflow-y:auto;margin-top:8px}
+.nodes .n{padding:6px 11px;font-family:var(--mono);font-size:12px;border-bottom:1px solid var(--line)}
+.nodes .n:last-child{border-bottom:none}
 </style>
 </head>
 <body>
@@ -71,40 +103,131 @@ textarea{min-height:64px;resize:vertical}
   <a class="navlink" href="/home">Home</a>
   <a class="navlink on" href="/studio">Studio</a>
   <span class="sp"></span>
-  <span style="font-size:13px;color:var(--muted)">sd.cpp · N-way UNet split</span>
+  <span style="font-size:13px;color:var(--muted)">sd.cpp · auto-distributed</span>
 </div></div>
 
 <main class="wrap">
   <div class="hi">Studio</div>
-  <div class="sub">Generate images on a UNet split across N rigs in the pool.</div>
+  <div class="sub" id="studio-sub">Describe what you want. GPUnet picks the model split and rigs for you.</div>
+  <div class="modes" id="modes">
+    <button type="button" data-mode="quick" class="on">Quick</button>
+    <button type="button" data-mode="workflow">Workflow</button>
+  </div>
   <div class="work">
+    <div class="col1">
     <form class="card" id="gen-form">
       <h2>Compose</h2>
-      <label>Prompt</label>
+      <label>What do you want to make?</label>
       <textarea id="prompt">a small landscape, watercolour</textarea>
-      <label>Negative</label><input type="text" id="negative" placeholder="(optional)">
-      <label>Model</label><select id="model"></select>
-      <div class="hint" id="model-hint">Models your online rigs have cached. Need one? <a href="/home#models">Download from the dashboard →</a></div>
-      <label>Pool</label><select id="pool"></select>
-      <div class="row3"><div><label>Width</label><input type="number" id="width" value="512" step="64"></div>
-        <div><label>Height</label><input type="number" id="height" value="512" step="64"></div>
-        <div><label>Steps</label><input type="number" id="steps" value="20" min="1"></div></div>
-      <div class="row2"><div><label>CFG</label><input type="number" id="cfg" value="5" step="0.5"></div>
-        <div><label>Seed</label><input type="number" id="seed" value="1234"></div></div>
-      <div class="dist">
-        <div class="hd"><span class="t">Distribute UNet</span><span class="v"><span id="stages-v">3</span> rigs</span></div>
-        <input type="range" id="stages" min="1" max="6" value="3" style="width:100%">
-        <div class="s" id="dist-sub">UNet split across 3 rigs</div>
+
+      <label>Style</label>
+      <div class="presets" id="presets">
+        <button type="button" class="preset on" data-preset="portrait"><div class="pn">Portrait</div><div class="pd">512×768 · balanced</div></button>
+        <button type="button" class="preset" data-preset="landscape"><div class="pn">Landscape</div><div class="pd">768×512 · balanced</div></button>
+        <button type="button" class="preset" data-preset="logo"><div class="pn">Logo / icon</div><div class="pd">512×512 · clean</div></button>
+        <button type="button" class="preset" data-preset="detailed"><div class="pn">Sharp &amp; detailed</div><div class="pd">640×640 · 40 steps</div></button>
       </div>
+
+      <label>Model</label>
+      <select id="model"></select>
+      <div class="hint" id="model-hint">Models your online rigs have cached.</div>
+      <button type="button" class="linkbtn" id="getm-toggle">+ Get another model</button>
+      <div class="getm" id="getm" hidden>
+        <input type="text" id="getm-q" placeholder="search HuggingFace — e.g. sdxl, dreamshaper, sd 1.5" autocomplete="off">
+        <div class="res" id="getm-res"></div>
+        <div class="fetchbar" id="getm-status" hidden><span id="getm-msg"></span><div class="bp"><i id="getm-bar"></i></div></div>
+      </div>
+
+      <label>Pool</label><select id="pool"></select>
+
+      <div class="dist">
+        <div class="hd"><span class="t">Distribution</span>
+          <label class="switch"><input type="checkbox" id="auto-dist" checked> Auto</label></div>
+        <div class="s" id="dist-sub">Working out the best split…</div>
+        <div id="manual-wrap" hidden>
+          <input type="range" id="stages" min="1" max="6" value="2" style="width:100%">
+          <div class="s">Split across <span id="stages-v">2</span> rig(s)</div>
+        </div>
+      </div>
+
+      <button type="button" class="linkbtn" id="adv-toggle">Advanced settings ▸</button>
+      <div class="adv" id="adv" hidden>
+        <label>Negative</label><input type="text" id="negative" placeholder="(optional)">
+
+        <label>Start from an image <span style="color:var(--faint);font-weight:400">— img2img</span></label>
+        <input type="file" id="initimg" accept="image/*">
+        <div id="img2img-extra" hidden>
+          <div class="row2">
+            <div><label>How much to change <span style="color:var(--faint);font-weight:400">(strength)</span></label>
+              <input type="range" id="strength" min="0.2" max="0.95" step="0.05" value="0.6" style="accent-color:var(--accent)"></div>
+            <div><label>Mask <span style="color:var(--faint);font-weight:400">(inpaint, optional)</span></label>
+              <input type="file" id="maskimg" accept="image/*"></div>
+          </div>
+          <div class="hint" id="img2img-note">Output keeps the source image’s size.</div>
+        </div>
+
+        <label>Hi-res upscale <span style="color:var(--faint);font-weight:400">(no extra model)</span></label>
+        <select id="hires"><option value="0">Off</option><option value="2">2×</option><option value="4">4×</option></select>
+
+        <div class="row3"><div><label>Width</label><input type="number" id="width" value="512" step="64"></div>
+          <div><label>Height</label><input type="number" id="height" value="768" step="64"></div>
+          <div><label>Steps</label><input type="number" id="steps" value="28" min="1"></div></div>
+        <div class="row2"><div><label>CFG</label><input type="number" id="cfg" value="6" step="0.5"></div>
+          <div><label>Seed</label><input type="number" id="seed" value="1234"></div></div>
+
+        <details style="margin-top:12px">
+          <summary style="font-size:12.5px;font-weight:600;color:var(--muted);cursor:pointer">ControlNet <span style="color:var(--faint);font-weight:400">— needs a control model on the rig</span></summary>
+          <label>Control image</label><input type="file" id="ctrlimg" accept="image/*">
+          <label>Control-net model path (on the rig)</label><input type="text" id="ctrlpath" placeholder="/models/control/canny.gguf">
+          <label>Control strength</label><input type="range" id="ctrlstr" min="0" max="1" step="0.05" value="0.9" style="accent-color:var(--accent)">
+        </details>
+      </div>
+
       <button type="submit" class="btn go" id="go">Generate</button>
       <div class="err" id="err"></div>
-      <div class="hint">1 rig = whole UNet on one rig. &gt;1 = the UNet is sliced across N pool rigs while a host runs the sampler + VAE.</div>
     </form>
+
+    <form class="card" id="wf-form" hidden>
+      <h2>Workflow</h2>
+      <label>Prompt</label>
+      <textarea id="wf-prompt">a small landscape, watercolour</textarea>
+
+      <label>Model <span style="color:var(--faint);font-weight:400">(image or video)</span></label>
+      <select id="wf-model"></select>
+      <div class="hint" id="wf-model-hint">Models registered for the ComfyUI backend.</div>
+
+      <label>Workflow graph</label>
+      <select id="wf-graph"></select>
+      <button type="button" class="linkbtn" id="wf-add-toggle">+ Add a workflow graph</button>
+      <div class="getm" id="wf-add" hidden>
+        <label>Name</label><input type="text" id="wf-new-name" placeholder="my-controlnet-pipeline">
+        <label>Kind</label><select id="wf-new-kind"><option value="image">image</option><option value="video">video</option></select>
+        <label>Graph JSON <span style="color:var(--faint);font-weight:400">(ComfyUI API format)</span></label>
+        <textarea id="wf-new-json" placeholder='{"3":{"class_type":"KSampler",...}}' style="min-height:90px;font-family:var(--mono);font-size:12px"></textarea>
+        <input type="file" id="wf-new-file" accept="application/json,.json" style="margin-top:6px">
+        <button type="button" class="btn" id="wf-save" style="margin-top:8px;background:var(--accent-soft);color:var(--accent);padding:8px 14px">Save workflow</button>
+        <div class="hint" id="wf-save-msg"></div>
+      </div>
+
+      <label>Pool</label><select id="wf-pool"></select>
+
+      <details id="nodes-details" style="margin-top:14px">
+        <summary style="font-size:12.5px;font-weight:600;color:var(--muted);cursor:pointer">Available nodes on your rigs</summary>
+        <div class="hint">Custom nodes your connected rigs expose (ComfyUI <code>object_info</code>).</div>
+        <input type="text" id="node-q" placeholder="filter nodes…" style="margin-top:8px">
+        <div class="nodes" id="node-list"></div>
+      </details>
+
+      <button type="submit" class="btn go" id="wf-go">Run workflow</button>
+      <div class="err" id="wf-err"></div>
+    </form>
+    </div>
+
     <div>
       <div class="card pipe">
-        <h2>Pipeline</h2>
+        <h2 id="pipe-title">Pipeline</h2>
         <div class="stages" id="stages-view"></div>
-        <div class="statusbar"><span class="ph" id="phase">idle</span><span id="stepc"></span></div>
+        <div class="statusbar" id="statusbar"><span class="ph" id="phase">idle</span><span id="stepc"></span></div>
         <div class="barp"><i id="barfill"></i></div>
         <div class="preview" id="preview"><span class="e">no image yet</span></div>
       </div>
@@ -113,41 +236,225 @@ textarea{min-height:64px;resize:vertical}
 </main>
 <script>
 const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 async function j(u,o={}){try{const r=await fetch(u,{credentials:'include',...o});return r.ok?await r.json():null}catch{return null}}
+function fmtN(n){n=+n||0;return n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?(n/1e3).toFixed(1)+'k':String(n)}
+
+/* ── presets: hide the diffusion knobs behind a few sensible choices ── */
+const PRESETS={
+  portrait :{width:512,height:768,steps:28,cfg:6,  negative:'blurry, lowres, deformed'},
+  landscape:{width:768,height:512,steps:28,cfg:6,  negative:'blurry, lowres'},
+  logo     :{width:512,height:512,steps:24,cfg:7,  negative:'photo, realistic, busy background, text'},
+  detailed :{width:640,height:640,steps:40,cfg:7.5,negative:'blurry, lowres, jpeg artifacts'},
+};
+function applyPreset(name){const p=PRESETS[name];if(!p)return;
+  $('#width').value=p.width;$('#height').value=p.height;$('#steps').value=p.steps;$('#cfg').value=p.cfg;$('#negative').value=p.negative;}
+document.querySelectorAll('.preset').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.preset').forEach(x=>x.classList.remove('on'));b.classList.add('on');applyPreset(b.dataset.preset);}));
+applyPreset('portrait');
+$('#adv-toggle').addEventListener('click',()=>{const a=$('#adv');a.hidden=!a.hidden;$('#adv-toggle').textContent=a.hidden?'Advanced settings ▸':'Advanced settings ▾';});
+
+/* ── image-mode inputs (img2img / inpaint / ControlNet) read as base64 ── */
+let initB64='', maskB64='', ctrlB64='';
+function readB64(file){return new Promise(res=>{if(!file){res('');return}
+  const r=new FileReader();r.onload=()=>{const s=String(r.result||'');const i=s.indexOf(',');res(i>=0?s.slice(i+1):s)};r.onerror=()=>res('');r.readAsDataURL(file);});}
+$('#initimg').addEventListener('change',async e=>{initB64=await readB64(e.target.files[0]);$('#img2img-extra').hidden=!initB64;});
+$('#maskimg').addEventListener('change',async e=>{maskB64=await readB64(e.target.files[0]);});
+$('#ctrlimg').addEventListener('change',async e=>{ctrlB64=await readB64(e.target.files[0]);});
+
+/* ── distribution: Auto by default (server decides N); manual is an override ── */
+let recommended=1, recReason='';
+const stages=$('#stages'), autoDist=$('#auto-dist');
+function effectiveN(){return autoDist.checked?recommended:(+stages.value||1);}
+function syncDist(){
+  const manual=$('#manual-wrap');
+  if(autoDist.checked){manual.hidden=true;
+    $('#dist-sub').textContent=recommended>1?`Auto · ${recReason}`:(recReason||'Auto · running on a single rig');
+  }else{manual.hidden=false;$('#stages-v').textContent=stages.value;
+    $('#dist-sub').textContent='Manual override';}
+  render(effectiveN(),-1);
+}
+autoDist.addEventListener('change',syncDist);
+stages.addEventListener('input',syncDist);
+async function refreshRecommend(){
+  const model=$('#model').value.trim();
+  const d=await j('/api/sdcpp/recommend?model='+encodeURIComponent(model));
+  if(d){recommended=d.stages||1;recReason=d.reason||'';if(d.max>1)stages.max=d.max;}
+  syncDist();
+}
+
+/* ── pipeline view ── */
 function partition(t,n){const o=[];let b=Math.floor(t/n),e=t%n,c=0;for(let i=0;i<n;i++){let s=b+(i<e?1:0);o.push([c,c+s]);c+=s}return o}
-function render(n,live){const T=25,r=partition(T,n),v=$('#stages-view');
+function render(n,live){n=Math.max(1,n|0);const T=25,r=partition(T,n),v=$('#stages-view');
   let h=`<div class="node host"><span class="dot"></span><div class="role">TE · host</div><div class="rng">encode</div><div class="rig">+ VAE</div></div>`;
   for(let i=0;i<n;i++)h+=`<div class="node${live===i?' live':''}"><span class="dot"></span><div class="role">UNet ${i+1}</div><div class="rng">[${r[i][0]}–${r[i][1]})</div><div class="rig">rig ${i+1}</div></div>`;
   h+=`<div class="node host"><span class="dot"></span><div class="role">VAE · host</div><div class="rng">decode</div><div class="rig">→ img</div></div>`;v.innerHTML=h}
-const stages=$('#stages');
-function sync(){const n=+stages.value;$('#stages-v').textContent=n;$('#dist-sub').textContent=n===1?'whole UNet on one rig':`UNet split across ${n} rigs`;render(n,-1)}
-stages.addEventListener('input',sync);
-(async()=>{const me=await j('/api/me/rigs');const rigs=(me&&(me.rigs||me))||[];if(rigs.length>1)stages.max=Math.min(6,rigs.length);
-  const pd=await j('/api/pools');const ps=(pd&&(pd.pools||pd))||[];
-  $('#pool').innerHTML=ps.length?ps.map(p=>`<option value="${p.id}">${p.name||('pool '+p.id)}</option>`).join(''):'<option value="0">(default)</option>';
-  await loadModels();})();
+
+/* ── models cached on rigs ── */
 async function loadModels(){
-  const d=await j('/api/sdcpp/models');const ms=(d&&d.models)||[];const sel=$('#model');
+  const sel=$('#model'), prev=sel.value;
+  const d=await j('/api/sdcpp/models');const ms=(d&&d.models)||[];
   if(!ms.length){sel.innerHTML='<option value="">— no cached models on online rigs —</option>';
-    $('#model-hint').innerHTML='Your rigs haven\'t advertised any sd.cpp models yet. <a href="/home#models">Download one from the dashboard →</a>';return}
-  sel.innerHTML=ms.map(m=>{const n=(m.on_rigs||[]).length;return `<option value="${m.name}">${m.name} · on ${n} rig${n===1?'':'s'}</option>`}).join('');
-  $('#model-hint').innerHTML='Picked from your rigs\' cache — the host resolves each rig\'s local path automatically. Need another? <a href="/home#models">Download →</a>';}
+    $('#model-hint').innerHTML='No models on your rigs yet — use <b>Get another model</b> below, or <a href="/home#models">the dashboard</a>.';}
+  else{sel.innerHTML=ms.map(m=>{const n=(m.on_rigs||[]).length;return `<option value="${esc(m.name)}">${esc(m.name)} · on ${n} rig${n===1?'':'s'}</option>`}).join('');
+    if(prev&&ms.some(m=>m.name===prev))sel.value=prev;
+    $('#model-hint').textContent='Picked from your rigs’ cache — the host resolves each rig’s path automatically.';}
+}
+$('#model').addEventListener('change',refreshRecommend);
+
+/* ── F2: get another model inline (search → import → wait until a rig has it) ── */
+$('#getm-toggle').addEventListener('click',()=>{const g=$('#getm');g.hidden=!g.hidden;if(!g.hidden)$('#getm-q').focus();});
+let getmTimer=null;
+$('#getm-q').addEventListener('input',e=>{clearTimeout(getmTimer);const q=e.target.value.trim();getmTimer=setTimeout(()=>getmSearch(q),320);});
+async function getmSearch(q){
+  const box=$('#getm-res');
+  if(q.length<2){box.innerHTML='';return}
+  box.innerHTML='<div class="row" style="cursor:default;color:var(--faint)">searching…</div>';
+  const d=await j('/api/hf/search?supported=1&limit=12&sort=downloads&q='+encodeURIComponent(q));
+  const rows=((d&&d.results)||[]).filter(m=>m.backend==='sdcpp'); // image models only
+  if(!rows.length){box.innerHTML='<div class="row" style="cursor:default;color:var(--faint)">no image models match</div>';return}
+  box.innerHTML=rows.map(m=>`<div class="row" data-id="${esc(m.id)}">
+    <span class="rid">${esc(m.id)}</span>
+    <span class="badge">image</span>
+    <span style="font-family:var(--mono);font-size:11px;color:var(--muted)">↓${fmtN(m.downloads)}</span></div>`).join('');
+  box.querySelectorAll('.row[data-id]').forEach(r=>r.addEventListener('click',()=>getmFetch(r.dataset.id)));
+}
+async function getmFetch(repo){
+  $('#getm-res').innerHTML='';
+  const st=$('#getm-status'),msg=$('#getm-msg'),bar=$('#getm-bar');
+  st.hidden=false;bar.style.width='8%';msg.textContent='Requesting '+repo+' for the pool…';
+  const r=await fetch('/api/hf/import',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({repo_id:repo})});
+  if(!r.ok){const e=await r.json().catch(()=>null);msg.textContent='Could not start: '+((e&&e.error)||r.status);return}
+  const want=repo.split('/').pop();
+  msg.textContent='Downloading into the pool… (this can take a few minutes)';bar.style.width='30%';
+  // Poll until a rig advertises the model (name match), then auto-select it.
+  let tries=0;const iv=setInterval(async()=>{
+    tries++;bar.style.width=Math.min(90,30+tries*4)+'%';
+    const d=await j('/api/sdcpp/models');const ms=(d&&d.models)||[];
+    const hit=ms.find(m=>m.name===want||m.name.indexOf(want)>=0);
+    if(hit){clearInterval(iv);bar.style.width='100%';msg.textContent='Ready ✓';
+      await loadModels();$('#model').value=hit.name;refreshRecommend();
+      setTimeout(()=>{$('#getm').hidden=true;st.hidden=true;bar.style.width='0';},1200);}
+    else if(tries>60){clearInterval(iv);
+      msg.innerHTML='Downloaded to the network. It’ll appear in the list once one of your rigs caches it.';}
+  },3000);
+}
+
+/* ── shared preview (image or video) ── */
+function showMedia(url){const v=$('#preview');if(!url){v.innerHTML='<span class="e">no output</span>';return}
+  const lo=url.split('?')[0].toLowerCase();
+  if(/\.(mp4|webm|mov|gif)$/.test(lo))v.innerHTML=`<video src="${url}" autoplay loop muted controls></video>`;
+  else v.innerHTML=`<img src="${url}">`;}
+
+/* ── generate (Quick / sd.cpp) ── */
 let poll=null;
 async function tick(id,n){const d=await j('/api/comfy/jobs/'+id);if(!d)return;
   if(d.status==='running'){render(n,Math.floor(Date.now()/700)%n);$('#phase').textContent='running';$('#barfill').style.width='66%'}
   else if(d.status==='done'){clearInterval(poll);render(n,-1);$('#phase').textContent='done';$('#barfill').style.width='100%';
-    if(d.out_urls&&d.out_urls[0])$('#preview').innerHTML=`<img src="${d.out_urls[0]}">`;$('#go').disabled=false}
+    if(d.out_urls&&d.out_urls[0])showMedia(d.out_urls[0]);$('#go').disabled=false}
   else if(d.status==='error'||d.status==='failed'){clearInterval(poll);$('#phase').textContent='failed';$('#err').textContent=d.error||'failed';$('#go').disabled=false;$('#barfill').style.width='0'}}
-$('#gen-form').addEventListener('submit',async e=>{e.preventDefault();$('#err').textContent='';const n=+stages.value;
-  const model=$('#model').value.trim();if(!model){$('#err').textContent='pick a model — your rigs haven\'t cached any yet';return}
-  const body={prompt:$('#prompt').value,backend:'sdcpp',pool_id:+($('#pool').value||0),model:model,unet_stages:n,
-    params:JSON.stringify({steps:+$('#steps').value,cfg:+$('#cfg').value,width:+$('#width').value,height:+$('#height').value,seed:+$('#seed').value,negative_prompt:$('#negative').value})};
+$('#gen-form').addEventListener('submit',async e=>{e.preventDefault();$('#err').textContent='';
+  const model=$('#model').value.trim();if(!model){$('#err').textContent='pick a model — use “Get another model” if the list is empty';return}
+  const n=effectiveN();
+  // Auto sends the sentinel (-1) so the server re-decides from the live fleet at run time.
+  const unet=autoDist.checked?-1:n;
+  const p={steps:+$('#steps').value,cfg:+$('#cfg').value,width:+$('#width').value,height:+$('#height').value,seed:+$('#seed').value,negative_prompt:$('#negative').value};
+  // image modes (only sent when set)
+  if(initB64){p.init_image_b64=initB64;p.strength=+$('#strength').value;if(maskB64)p.mask_image_b64=maskB64;}
+  const hs=+$('#hires').value;if(hs>1){p.hires_scale=hs;p.hires_denoise=0.5;}
+  if(ctrlB64&&$('#ctrlpath').value.trim()){p.control_image_b64=ctrlB64;p.control_net_path=$('#ctrlpath').value.trim();p.control_strength=+$('#ctrlstr').value;}
+  const body={prompt:$('#prompt').value,backend:'sdcpp',pool_id:+($('#pool').value||0),model:model,unet_stages:unet,params:JSON.stringify(p)};
   $('#go').disabled=true;$('#phase').textContent='queued';$('#barfill').style.width='15%';$('#preview').innerHTML='<span class="e">generating…</span>';render(n,-1);
   const r=await fetch('/api/comfy/generate',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const d=await r.json().catch(()=>null);
   if(!r.ok||!d||!d.job_id){$('#err').textContent=(d&&d.error)||('failed ('+r.status+')');$('#go').disabled=false;$('#barfill').style.width='0';return}
   if(poll)clearInterval(poll);poll=setInterval(()=>tick(d.job_id,n),900)});
-sync();
+
+/* ── Workflow mode (ComfyUI: arbitrary graphs, video, custom nodes) ── */
+let wfPoll=null, wfModels=[], nodesLoaded=false;
+async function wfLoadModels(){
+  const sel=$('#wf-model'),prev=sel.value;
+  const d=await j('/api/comfy/models');wfModels=(d&&d.models)||[];
+  if(!wfModels.length){sel.innerHTML='<option value="">— no ComfyUI models registered —</option>';
+    $('#wf-model-hint').innerHTML='Register a model (or import one from <a href="/home#models">the dashboard</a>) to run a workflow.';return;}
+  sel.innerHTML=wfModels.map(m=>`<option value="${esc(m.name)}">${esc(m.name)}${m.kind==='video'?' · 🎬 video':''}</option>`).join('');
+  if(prev&&wfModels.some(m=>m.name===prev))sel.value=prev;
+}
+async function wfLoadGraphs(){
+  const sel=$('#wf-graph');
+  const d=await j('/api/comfy/workflows');const ws=(d&&d.workflows)||[];
+  sel.innerHTML='<option value="0">Default (text→image)</option>'+
+    ws.map(w=>`<option value="${w.id}">${esc(w.name)} · ${esc(w.kind)}</option>`).join('');
+}
+$('#wf-add-toggle').addEventListener('click',()=>{const g=$('#wf-add');g.hidden=!g.hidden;});
+$('#wf-new-file').addEventListener('change',async e=>{const f=e.target.files[0];if(f)$('#wf-new-json').value=await f.text();});
+$('#wf-save').addEventListener('click',async()=>{
+  const name=$('#wf-new-name').value.trim(),graph=$('#wf-new-json').value.trim();
+  const msg=$('#wf-save-msg');
+  if(!name||!graph){msg.textContent='name and graph JSON required';return;}
+  try{JSON.parse(graph);}catch{msg.textContent='graph is not valid JSON';return;}
+  msg.textContent='saving…';
+  const r=await fetch('/api/comfy/workflows',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name,kind:$('#wf-new-kind').value,graph_text:graph})});
+  const d=await r.json().catch(()=>null);
+  if(r.ok){msg.textContent='saved ✓';await wfLoadGraphs();$('#wf-graph').value=String(d.id);$('#wf-add').hidden=true;}
+  else msg.textContent=(d&&d.error)||('failed ('+r.status+')');
+});
+async function loadNodes(){
+  if(nodesLoaded)return;nodesLoaded=true;
+  const box=$('#node-list');box.innerHTML='<div class="n" style="color:var(--faint)">loading…</div>';
+  const d=await j('/api/comfy/rig/object_info');
+  const names=d&&typeof d==='object'?Object.keys(d.object_info||d):[];
+  if(!names.length){box.innerHTML='<div class="n" style="color:var(--faint)">no rigs running ComfyUI</div>';nodesLoaded=false;return;}
+  box.dataset.all=JSON.stringify(names);
+  renderNodes(names);
+}
+function renderNodes(names){$('#node-list').innerHTML=names.slice(0,300).map(n=>`<div class="n">${esc(n)}</div>`).join('');}
+$('#node-q').addEventListener('input',e=>{const all=JSON.parse($('#node-list').dataset.all||'[]');const q=e.target.value.toLowerCase();
+  renderNodes(all.filter(n=>n.toLowerCase().includes(q)));});
+$('#nodes-details').addEventListener('toggle',e=>{if(e.target.open)loadNodes();});
+
+async function wfTick(id){const d=await j('/api/comfy/jobs/'+id);if(!d)return;
+  if(d.status==='running'){$('#phase').textContent='rendering';$('#barfill').style.width='66%';}
+  else if(d.status==='done'){clearInterval(wfPoll);$('#phase').textContent='done';$('#barfill').style.width='100%';
+    if(d.out_urls&&d.out_urls[0])showMedia(d.out_urls[0]);$('#wf-go').disabled=false;}
+  else if(d.status==='error'||d.status==='failed'){clearInterval(wfPoll);$('#phase').textContent='failed';$('#wf-err').textContent=d.error||'failed';$('#wf-go').disabled=false;$('#barfill').style.width='0';}}
+$('#wf-form').addEventListener('submit',async e=>{e.preventDefault();$('#wf-err').textContent='';
+  const model=$('#wf-model').value.trim();if(!model){$('#wf-err').textContent='register/select a model first';return;}
+  const body={backend:'comfy',prompt:$('#wf-prompt').value,model:model,pool_id:+($('#wf-pool').value||0)};
+  const wf=+$('#wf-graph').value;if(wf>0)body.workflow_id=wf;
+  $('#wf-go').disabled=true;$('#phase').textContent='queued';$('#barfill').style.width='15%';$('#preview').innerHTML='<span class="e">rendering…</span>';
+  const r=await fetch('/api/comfy/generate',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d=await r.json().catch(()=>null);
+  if(!r.ok||!d||!d.job_id){$('#wf-err').textContent=(d&&d.error)||('failed ('+r.status+')');$('#wf-go').disabled=false;$('#barfill').style.width='0';return;}
+  if(wfPoll)clearInterval(wfPoll);wfPoll=setInterval(()=>wfTick(d.job_id),1000);});
+
+/* ── mode toggle ── */
+let wfBooted=false;
+function setMode(mode){
+  const wf=mode==='workflow';
+  $('#gen-form').hidden=wf;$('#wf-form').hidden=!wf;
+  $('#stages-view').style.display=wf?'none':'';
+  $('#statusbar').style.display=wf?'none':'';
+  $('#pipe-title').textContent=wf?'Render':'Pipeline';
+  $('#studio-sub').textContent=wf
+    ?'Run any ComfyUI workflow — video, custom nodes, arbitrary graphs (single rig).'
+    :'Describe what you want. GPUnet picks the model split and rigs for you.';
+  document.querySelectorAll('#modes button').forEach(b=>b.classList.toggle('on',b.dataset.mode===mode));
+  if(wf&&!wfBooted){wfBooted=true;wfLoadModels();wfLoadGraphs();}
+}
+document.querySelectorAll('#modes button').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
+
+/* ── boot ── */
+(async()=>{
+  const pd=await j('/api/pools');const ps=(pd&&(pd.pools||pd))||[];
+  const opts=ps.length?ps.map(p=>`<option value="${p.id}">${esc(p.name||('pool '+p.id))}</option>`).join(''):'<option value="0">(default)</option>';
+  $('#pool').innerHTML=opts;$('#wf-pool').innerHTML=opts;
+  await loadModels();
+  await refreshRecommend();
+})();
+setInterval(loadModels,12000);
 </script>
 </body>
 </html>

@@ -50,11 +50,15 @@
 #include <unistd.h>
 #include <vector>
 
-// stb_image_write is bundled inside sd.cpp's source tree.  Reuse it for
-// PNG encode rather than vendoring our own copy.
+// stb_image(_write) are bundled inside sd.cpp's source tree.  Reuse them for
+// PNG encode/decode rather than vendoring our own copy.  The read side lets us
+// accept an init/control/mask image off the wire (img2img, ControlNet, inpaint).
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_STATIC
 #include "stb_image_write.h"
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#include "stb_image.h"
 
 namespace {
 
@@ -206,6 +210,7 @@ struct DaemonState {
     std::string loaded_role;            // "", "te", "unet", "vae"
     int         loaded_threads = 0;
     bool        loaded_vae_decode_only = true;
+    std::string loaded_control_net;     // control_net_path baked into the ctx
 };
 
 // CF12-W1h: role-aware load.  Until the upstream sd.cpp patch exposes a
@@ -214,9 +219,16 @@ struct DaemonState {
 // The `DIST_SDCPP_ROLE` env var is honoured as a soft hint for any
 // patched build that does support skipping.
 bool load_model(DaemonState& st, const std::string& model_path,
-                int n_threads, const std::string& role) {
+                int n_threads, const std::string& role,
+                bool need_encode = false,
+                const std::string& control_net_path = std::string{}) {
+    // img2img / inpaint need the VAE *encoder*, so a decode-only ctx must be
+    // rebuilt when an init image shows up. TE rigs never encode images.
+    const bool want_decode_only = (role == "te") ? true : !need_encode;
     if (st.ctx && st.loaded_model == model_path &&
-        st.loaded_threads == n_threads && st.loaded_role == role) {
+        st.loaded_threads == n_threads && st.loaded_role == role &&
+        st.loaded_vae_decode_only == want_decode_only &&
+        st.loaded_control_net == control_net_path) {
         return true;
     }
     if (st.ctx) {
@@ -234,14 +246,19 @@ bool load_model(DaemonState& st, const std::string& model_path,
     p.model_path              = model_path.c_str();
     p.n_threads               = n_threads;
     // VAE-only / TE-only rigs still benefit from vae_decode_only=true
-    // (skips encoder weights); UNet/full rigs may want it false for img2img.
-    p.vae_decode_only         = (role == "te") ? true : st.loaded_vae_decode_only;
+    // (skips encoder weights); UNet/full rigs flip it off for img2img.
+    p.vae_decode_only         = want_decode_only;
     p.free_params_immediately = false;
+    if (!control_net_path.empty()) {
+        p.control_net_path = control_net_path.c_str();
+    }
     st.ctx = new_sd_ctx(&p);
     if (!st.ctx) return false;
-    st.loaded_model   = model_path;
-    st.loaded_threads = n_threads;
-    st.loaded_role    = role;
+    st.loaded_model            = model_path;
+    st.loaded_threads          = n_threads;
+    st.loaded_role             = role;
+    st.loaded_vae_decode_only  = want_decode_only;
+    st.loaded_control_net      = control_net_path;
     return true;
 }
 
@@ -292,6 +309,84 @@ std::vector<uint8_t> b64decode(const std::string& s) {
     return out;
 }
 
+// ─── image-mode inputs (img2img / inpaint / ControlNet / hi-res) ─────────
+// decode_image_b64 turns a base64-encoded PNG/JPG off the wire into an
+// sd_image_t.  want_channels is 3 for init/control images, 1 for a mask.
+// Returns {0,0,0,nullptr} on failure; caller frees .data via stbi_image_free.
+sd_image_t decode_image_b64(const std::string& b64, int want_channels) {
+    sd_image_t img{0, 0, 0, nullptr};
+    if (b64.empty()) return img;
+    std::vector<uint8_t> bytes = b64decode(b64);
+    if (bytes.empty()) return img;
+    int w = 0, h = 0, c = 0;
+    unsigned char* data = stbi_load_from_memory(
+        bytes.data(), (int)bytes.size(), &w, &h, &c, want_channels);
+    if (!data) return img;
+    img.width   = (uint32_t)w;
+    img.height  = (uint32_t)h;
+    img.channel = (uint32_t)want_channels;
+    img.data    = data;
+    return img;
+}
+
+// ImgModeInputs owns the decoded buffers for one generation so the caller can
+// free them after generate_image() returns (sd.cpp reads them during the call).
+struct ImgModeInputs {
+    sd_image_t init{0, 0, 0, nullptr};
+    sd_image_t mask{0, 0, 0, nullptr};
+    sd_image_t ctrl{0, 0, 0, nullptr};
+    void free_all() {
+        if (init.data) stbi_image_free(init.data);
+        if (mask.data) stbi_image_free(mask.data);
+        if (ctrl.data) stbi_image_free(ctrl.data);
+    }
+};
+
+// apply_image_modes parses the optional image-mode fields from a command line
+// and wires them onto `gen`:
+//   init_image_b64 + strength            → img2img (output size follows the init image)
+//   mask_image_b64                       → inpaint (paired with an init image)
+//   control_image_b64 + control_strength → ControlNet (needs control_net_path at load)
+//   hires_scale + hires_denoise          → latent hi-res upscale (no extra model)
+// Returns false (with *err set) only when a *provided* image fails to decode.
+bool apply_image_modes(const std::string& line, sd_img_gen_params_t& gen,
+                       ImgModeInputs& in, std::string* err) {
+    const std::string init_b64 = json_str(line, "init_image_b64");
+    const std::string mask_b64 = json_str(line, "mask_image_b64");
+    const std::string ctrl_b64 = json_str(line, "control_image_b64");
+    if (!init_b64.empty()) {
+        in.init = decode_image_b64(init_b64, 3);
+        if (!in.init.data) { *err = "init_image decode failed"; return false; }
+        gen.init_image = in.init;
+        gen.width  = (int)in.init.width;   // img2img output matches the input
+        gen.height = (int)in.init.height;
+        float s = (float)json_dbl(line, "strength", 0.6);
+        gen.strength = (s > 0.0f && s <= 1.0f) ? s : 0.6f;
+    }
+    if (!mask_b64.empty()) {
+        in.mask = decode_image_b64(mask_b64, 1);
+        if (!in.mask.data) { *err = "mask decode failed"; return false; }
+        gen.mask_image = in.mask;
+    }
+    if (!ctrl_b64.empty()) {
+        in.ctrl = decode_image_b64(ctrl_b64, 3);
+        if (!in.ctrl.data) { *err = "control_image decode failed"; return false; }
+        gen.control_image = in.ctrl;
+        float cs = (float)json_dbl(line, "control_strength", 0.9);
+        gen.control_strength = (cs >= 0.0f && cs <= 1.0f) ? cs : 0.9f;
+    }
+    int hs = (int)json_int(line, "hires_scale", 0);
+    if (hs > 1) {
+        gen.hires.enabled  = true;
+        gen.hires.upscaler = SD_HIRES_UPSCALER_LATENT; // no separate ESRGAN model needed
+        gen.hires.scale    = (float)hs;
+        float hd = (float)json_dbl(line, "hires_denoise", 0.5);
+        gen.hires.denoising_strength = (hd > 0.0f && hd <= 1.0f) ? hd : 0.5f;
+        gen.hires.steps    = gen.sample_params.sample_steps;
+    }
+    return true;
+}
+
 void handle_gen(DaemonState& st, const std::string& line) {
     int req_id = (int)json_int(line, "req_id", 0);
     g_current_req.store(req_id);
@@ -313,7 +408,11 @@ void handle_gen(DaemonState& st, const std::string& line) {
     if (prompt.empty())     { emit_error(req_id, "missing prompt");     return; }
     if (out_path.empty())   { emit_error(req_id, "missing out");        return; }
 
-    if (!load_model(st, model_path, n_threads, std::string{})) {
+    // Image-mode hints decide how to build the ctx: an init image needs the VAE
+    // encoder; a control image needs a control-net loaded into the ctx.
+    const bool need_encode    = !json_str(line, "init_image_b64").empty();
+    const std::string ctrl_np = json_str(line, "control_net_path");
+    if (!load_model(st, model_path, n_threads, std::string{}, need_encode, ctrl_np)) {
         emit_error(req_id, "new_sd_ctx returned NULL (check model_path)");
         return;
     }
@@ -333,7 +432,17 @@ void handle_gen(DaemonState& st, const std::string& line) {
     gen.sample_params.scheduler        = sd_get_default_scheduler(
         st.ctx, gen.sample_params.sample_method);
 
+    // img2img / inpaint / ControlNet / hi-res (all no-ops when absent).
+    ImgModeInputs imgs;
+    std::string imerr;
+    if (!apply_image_modes(line, gen, imgs, &imerr)) {
+        imgs.free_all();
+        emit_error(req_id, imerr);
+        return;
+    }
+
     sd_image_t* result = generate_image(st.ctx, &gen);
+    imgs.free_all();
     if (!result) { emit_error(req_id, "generate_image returned NULL"); return; }
 
     int rc = stbi_write_png(out_path.c_str(),
@@ -633,7 +742,11 @@ void handle_role_generate_remote(DaemonState& st, const std::string& line) {
     int n_threads = (int)json_int(line, "threads", 0);
     if (n_threads <= 0) n_threads = sd_get_num_physical_cores();
     if (model_path.empty()) { emit_error(req_id, "missing model_path"); return; }
-    if (!load_model(st, model_path, n_threads, std::string{})) {
+    // The host runs TE + sampler + VAE locally (only UNet evals go remote), so
+    // image-mode features ride here for free and compose with the N-way split.
+    const bool need_encode    = !json_str(line, "init_image_b64").empty();
+    const std::string ctrl_np = json_str(line, "control_net_path");
+    if (!load_model(st, model_path, n_threads, std::string{}, need_encode, ctrl_np)) {
         emit_error(req_id, "new_sd_ctx returned NULL (check model_path)");
         return;
     }
@@ -655,7 +768,17 @@ void handle_role_generate_remote(DaemonState& st, const std::string& line) {
     gen.sample_params.sample_method    = str_to_sample_method(sampler.c_str());
     gen.sample_params.scheduler        = sd_get_default_scheduler(st.ctx, gen.sample_params.sample_method);
 
+    ImgModeInputs imgs;
+    std::string imerr;
+    if (!apply_image_modes(line, gen, imgs, &imerr)) {
+        imgs.free_all();
+        sd_set_remote_unet_cb(st.ctx, nullptr, nullptr);
+        emit_error(req_id, imerr);
+        return;
+    }
+
     sd_image_t* result = generate_image(st.ctx, &gen);
+    imgs.free_all();
     sd_set_remote_unet_cb(st.ctx, nullptr, nullptr);  // clear before returning
     if (!result) { emit_error(req_id, "generate_image (remote) returned NULL"); return; }
 

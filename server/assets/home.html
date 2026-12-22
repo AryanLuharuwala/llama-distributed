@@ -131,7 +131,7 @@ main{padding:34px 0 80px}
 
   <div class="kpis">
     <div class="kpi"><div class="l">Your rigs online</div><div class="v"><span id="k-online">—</span><small id="k-total"></small></div><div class="d" id="k-rigsd">across your fleet</div></div>
-    <div class="kpi"><div class="l">Earnings · 30d</div><div class="v" id="k-earn">—</div><div class="d">credits from served tokens</div></div>
+    <div class="kpi"><div class="l">Requests served · 30d</div><div class="v" id="k-earn">—</div><div class="d">your contribution to the pool</div></div>
     <div class="kpi"><div class="l">Global pool</div><div class="v"><span id="k-poolup">—</span><small>/ <span id="k-pooltot">—</span> GPUs</small></div><div class="d">you're a member</div></div>
   </div>
 
@@ -259,9 +259,17 @@ async function load(){
     return `<div class="rig"><span class="nm">${esc(r.display_name||r.hostname||r.agent_id||'rig')}</span>
       <span class="meta">${r.n_gpus||1}× GPU · ${vram?vram+' GiB':'—'}</span>
       <span class="st${on?'':' off'}"><span class="dot${on?'':' off'}"></span>${on?'online':'offline'}</span></div>`}).join('');
-  // earnings
+  // contribution — the one number a lender cares about: requests their GPUs
+  // served for other people, plus the day-streak as the engagement hook.
   const e=await j('/api/me/earnings?window=30');
-  $('#k-earn').textContent=e?((e.total||e.credits||e.earnings||0)).toLocaleString():'0';
+  const reqs=(e&&e.totals&&e.totals.requests)||0;
+  const tok=(e&&e.totals)?((e.totals.input_tokens||0)+(e.totals.output_tokens||0)):0;
+  const streak=(e&&e.streak_days)||0;
+  $('#k-earn').textContent=reqs.toLocaleString();
+  const earnD=document.querySelector('#k-earn').closest('.kpi').querySelector('.d');
+  if(earnD)earnD.textContent=streak>0
+    ? `${streak}-day streak · ${tok.toLocaleString()} tokens served`
+    : (reqs>0?`${tok.toLocaleString()} tokens served`:'connect a rig to start earning');
   // pools (global + yours)
   const pd=await j('/api/pools'); const pools=(pd&&(pd.pools||pd))||[];
   const gp=pools.find(p=>p.slug==='global'&&p.visibility==='public')||pools.find(p=>p.visibility==='public');
